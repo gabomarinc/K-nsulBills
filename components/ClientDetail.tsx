@@ -120,7 +120,12 @@ const ClientDetail: React.FC<ClientDetailProps> = ({
     const isProspect = dbClientData?.status === 'PROSPECT' || (!dbClientData && clientDocs.length > 0 && !clientDocs.some(i => i.type === 'Invoice'));
 
     // VIP Logic
-    const isVip = totalRevenue > 5000 || clientDocs.length > 10;
+    const rawTags = (optimisticOverrides.tags ?? dbClientData?.tags) || '';
+    const clientTags = typeof rawTags === 'string'
+      ? rawTags.split(',').map(t => t.trim().toUpperCase())
+      : [];
+    const hasVipTag = clientTags.includes('VIP');
+    const isVip = hasVipTag || totalRevenue >= 5000 || clientDocs.length >= 10;
 
     let nextRecurringInvoice: Invoice | null = null;
     let configuredCycles = 1;

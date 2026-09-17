@@ -42,6 +42,7 @@ export interface DbClient {
   notes?: string;
   status?: 'CLIENT' | 'PROSPECT';
   stripeCustomerId?: string; // NEW: Link to Stripe Customer
+  createdAt?: string;
 }
 
 // NEW: Database Provider Structure

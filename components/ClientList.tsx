@@ -3,9 +3,12 @@ import React, { useState, useMemo } from 'react';
 import {
   Search, Users, Wallet, Activity, LayoutList, LayoutGrid,
   Plus, Crown, Sparkles, TrendingUp, Target,
-  Trophy, Percent, ArrowUpRight, BarChart3, Star, Lock, UserPlus, Clock
+  Trophy, Percent, ArrowUpRight, BarChart3, Star, Lock, UserPlus, Clock,
+  Calendar, Filter, Tag, X, ChevronDown
 } from 'lucide-react';
 import { Invoice, UserProfile, DbClient } from '../types';
+
+export type ClientDateRange = 'ALL' | 'THIS_MONTH' | 'LAST_3_MONTHS' | 'THIS_YEAR' | 'CUSTOM';
 
 interface ClientListProps {
   invoices: Invoice[];
@@ -23,30 +26,49 @@ interface ClientListProps {
 interface AggregatedClient {
   name: string;
   taxId: string;
-  totalInvoiced: number; // For Clients (Invoices)
-  totalQuoted: number;   // For Prospects (Quotes)
+  totalInvoiced: number; // Lifetime Invoiced
+  totalQuoted: number;   // Lifetime Quoted
   totalCollected: number;
   invoiceCount: number;
   quoteCount: number;
   quotesWon: number;
   lastInteraction: Date;
+  firstInteraction?: Date;
   status: 'CLIENT' | 'PROSPECT';
   avgTicket: number;
-  displayValue: number; // Polymorphic value (Invoiced vs Projected)
+  displayValue: number; // Invoiced vs Quoted (adapts to date filter)
   isVip: boolean;
   winRate: number;
   fullData: any;
   hasRecurrence?: boolean;
   nextRecurringDate?: string;
+  createdAt?: Date;
+
+  // Period stats
+  periodInvoiced: number;
+  periodQuoted: number;
+  periodCollected: number;
+  periodInvoiceCount: number;
+  periodQuoteCount: number;
+  hasActivityInPeriod: boolean;
+  wasCreatedInPeriod: boolean;
 }
 
 const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSelectClient, onCreateDocument, onCreateClient, currencySymbol, currentUser, onRefresh, currentFilter = 'ALL', onFilterChange }) => {
   const [viewMode, setViewMode] = useState<'LIST' | 'GALLERY'>('GALLERY');
   const [searchTerm, setSearchTerm] = useState('');
+  const [dateRange, setDateRange] = useState<ClientDateRange>('ALL');
+  const [customStart, setCustomStart] = useState<string>(() => {
+    const d = new Date();
+    d.setMonth(d.getMonth() - 1);
+    return d.toISOString().split('T')[0];
+  });
+  const [customEnd, setCustomEnd] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [selectedTag, setSelectedTag] = useState<string>('ALL');
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 12;
 
-  React.useEffect(() => { setCurrentPage(1); }, [searchTerm, currentFilter]);
+  React.useEffect(() => { setCurrentPage(1); }, [searchTerm, currentFilter, dateRange, customStart, customEnd, selectedTag]);
 
   // Auto-refresh on mount to ensure fresh data
   React.useEffect(() => {
@@ -56,8 +78,51 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
   // Check AI Access
   const hasAiAccess = !!currentUser?.apiKeys?.gemini || !!currentUser?.apiKeys?.openai;
 
+  // --- DATE BOUNDARIES ---
+  const { startDate, endDate, dateRangeLabel } = useMemo(() => {
+    if (dateRange === 'ALL') return { startDate: null, endDate: null, dateRangeLabel: 'Todo el Historial' };
+    const now = new Date();
+    let start: Date;
+    let end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    let label = '';
+
+    if (dateRange === 'THIS_MONTH') {
+      start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+      label = 'Este Mes';
+    } else if (dateRange === 'LAST_3_MONTHS') {
+      start = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate(), 0, 0, 0, 0);
+      label = 'Últimos 3 Meses';
+    } else if (dateRange === 'THIS_YEAR') {
+      start = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+      label = 'Este Año';
+    } else if (dateRange === 'CUSTOM') {
+      start = new Date(customStart + 'T00:00:00');
+      end = new Date(customEnd + 'T23:59:59');
+      label = 'Personalizado';
+    } else {
+      start = new Date(0);
+      label = 'Todo';
+    }
+    return { startDate: start, endDate: end, dateRangeLabel: label };
+  }, [dateRange, customStart, customEnd]);
+
+  // Extract unique tags from DB clients
+  const availableTags = useMemo(() => {
+    const tagSet = new Set<string>();
+    dbClients.forEach(c => {
+      if (c.tags) {
+        const list = typeof c.tags === 'string' ? c.tags.split(',') : Array.isArray(c.tags) ? c.tags : [];
+        list.forEach((t: string) => {
+          const trimmed = t.trim();
+          if (trimmed && trimmed.toUpperCase() !== 'VIP') tagSet.add(trimmed);
+        });
+      }
+    });
+    return Array.from(tagSet).sort();
+  }, [dbClients]);
+
   // --- AGGREGATION LOGIC ---
-  const { clients, stats } = useMemo(() => {
+  const { clients, stats, counts } = useMemo(() => {
     const clientMap = new Map<string, AggregatedClient>();
     let totalPipelineValue = 0;
     let openOpportunitiesCount = 0;
@@ -66,6 +131,9 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
     dbClients.forEach(dbClient => {
       if (!dbClient.name) return;
       const nameKey = dbClient.name.trim().toLowerCase();
+      const createdAtDate = dbClient.createdAt ? new Date(dbClient.createdAt) : undefined;
+      const wasCreatedInPeriod = !!(startDate && endDate && createdAtDate && createdAtDate >= startDate && createdAtDate <= endDate);
+
       clientMap.set(nameKey, {
         name: dbClient.name.trim(),
         taxId: dbClient.taxId || 'N/A',
@@ -75,13 +143,22 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
         invoiceCount: 0,
         quoteCount: 0,
         quotesWon: 0,
-        lastInteraction: new Date(),
+        lastInteraction: createdAtDate || new Date(0),
+        firstInteraction: createdAtDate,
         status: dbClient.status || 'PROSPECT',
         avgTicket: 0,
         displayValue: 0,
         isVip: false,
         winRate: 0,
-        fullData: dbClient
+        fullData: dbClient,
+        createdAt: createdAtDate,
+        periodInvoiced: 0,
+        periodQuoted: 0,
+        periodCollected: 0,
+        periodInvoiceCount: 0,
+        periodQuoteCount: 0,
+        hasActivityInPeriod: false,
+        wasCreatedInPeriod
       });
     });
 
@@ -108,7 +185,14 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
           displayValue: 0,
           isVip: false,
           winRate: 0,
-          fullData: { name: inv.clientName, taxId: inv.clientTaxId }
+          fullData: { name: inv.clientName, taxId: inv.clientTaxId },
+          periodInvoiced: 0,
+          periodQuoted: 0,
+          periodCollected: 0,
+          periodInvoiceCount: 0,
+          periodQuoteCount: 0,
+          hasActivityInPeriod: false,
+          wasCreatedInPeriod: false
         });
       }
 
@@ -116,17 +200,33 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
       const invDate = new Date(inv.date);
 
       if (invDate > client.lastInteraction) client.lastInteraction = invDate;
+      if (!client.firstInteraction || invDate < client.firstInteraction) {
+        client.firstInteraction = invDate;
+        if (!client.createdAt) client.createdAt = invDate;
+      }
+
+      if (startDate && endDate && client.createdAt && client.createdAt >= startDate && client.createdAt <= endDate) {
+        client.wasCreatedInPeriod = true;
+      }
 
       if (inv.clientTaxId && (!client.taxId || client.taxId === 'N/A')) {
         client.taxId = inv.clientTaxId;
       }
 
+      const inPeriod = !startDate || !endDate || (invDate >= startDate && invDate <= endDate);
+
       if (inv.type === 'Invoice') {
         if (inv.status !== 'Borrador' && inv.status !== 'Rechazada') {
           client.invoiceCount++;
           client.totalInvoiced += inv.total;
-          // FIX: Promote to CLIENT immediately if they have a valid invoice
+          // Promote to CLIENT immediately if they have a valid invoice
           client.status = 'CLIENT';
+
+          if (inPeriod) {
+            client.periodInvoiceCount++;
+            client.periodInvoiced += inv.total;
+            client.hasActivityInPeriod = true;
+          }
         }
 
         let collected = 0;
@@ -138,14 +238,27 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
 
         if (collected > 0) {
           client.totalCollected += collected;
+          if (inPeriod) {
+            client.periodCollected += collected;
+            client.hasActivityInPeriod = true;
+          }
         }
       } else if (inv.type === 'Quote') {
         client.quoteCount++;
         client.totalQuoted += inv.total;
 
-        if (inv.status === 'Enviada' || inv.status === 'Seguimiento' || inv.status === 'Negociacion') {
-          totalPipelineValue += inv.total;
-          openOpportunitiesCount++;
+        if (inPeriod) {
+          client.periodQuoteCount++;
+          client.periodQuoted += inv.total;
+          client.hasActivityInPeriod = true;
+        }
+
+        const isOpportunity = inv.status === 'Enviada' || inv.status === 'Seguimiento' || inv.status === 'Negociacion';
+        if (isOpportunity) {
+          if (dateRange === 'ALL' || inPeriod) {
+            totalPipelineValue += inv.total;
+            openOpportunitiesCount++;
+          }
         }
 
         if (inv.status === 'Aceptada') {
@@ -156,27 +269,58 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
     });
 
     const allClients = Array.from(clientMap.values());
-    const sortedByRevenue = [...allClients].sort((a, b) => b.totalInvoiced - a.totalInvoiced);
-    const vipCount = Math.ceil(allClients.length * 0.2);
-    const vipThreshold = sortedByRevenue[vipCount - 1]?.totalInvoiced || 0;
+
+    // --- REVISED VIP LOGIC ---
+    // Rule:
+    // 1. Explicit VIP tag in client tags
+    // 2. High revenue: cumulative invoiced >= $5,000
+    // 3. High transaction loyalty: >= 10 invoices
+    // 4. Top 20% percentile ONLY if there are at least 5 paying clients AND totalInvoiced >= $3,000 (strict floor)
+    const payingClients = allClients.filter(c => c.status === 'CLIENT' && c.totalInvoiced > 0);
+    let vipThreshold = Infinity;
+    if (payingClients.length >= 5) {
+      const sortedPaying = [...payingClients].sort((a, b) => b.totalInvoiced - a.totalInvoiced);
+      const topCount = Math.ceil(payingClients.length * 0.2);
+      vipThreshold = Math.max(3000, sortedPaying[topCount - 1]?.totalInvoiced || 3000);
+    }
 
     const processedClients = allClients.map(c => {
       let avgTicket = 0;
       let displayValue = 0;
 
-      // Logic Split: Prospect vs Client
+      const isDateFiltered = dateRange !== 'ALL';
+
       if (c.status === 'PROSPECT') {
-        // For Prospects: Avg Ticket based on Quotes, Display Value based on Quoted pipeline
-        avgTicket = c.quoteCount > 0 ? c.totalQuoted / c.quoteCount : 0;
-        displayValue = c.totalQuoted;
+        if (isDateFiltered) {
+          avgTicket = c.periodQuoteCount > 0 ? c.periodQuoted / c.periodQuoteCount : (c.quoteCount > 0 ? c.totalQuoted / c.quoteCount : 0);
+          displayValue = c.periodQuoted;
+        } else {
+          avgTicket = c.quoteCount > 0 ? c.totalQuoted / c.quoteCount : 0;
+          displayValue = c.totalQuoted;
+        }
       } else {
-        // For Clients: Avg Ticket based on Invoices, Display Value based on Invoiced
-        avgTicket = c.invoiceCount > 0 ? c.totalInvoiced / c.invoiceCount : 0;
-        displayValue = c.totalInvoiced;
+        if (isDateFiltered) {
+          avgTicket = c.periodInvoiceCount > 0 ? c.periodInvoiced / c.periodInvoiceCount : (c.invoiceCount > 0 ? c.totalInvoiced / c.invoiceCount : 0);
+          displayValue = c.periodInvoiced;
+        } else {
+          avgTicket = c.invoiceCount > 0 ? c.totalInvoiced / c.invoiceCount : 0;
+          displayValue = c.totalInvoiced;
+        }
       }
 
       const winRate = c.quoteCount > 0 ? (c.quotesWon / c.quoteCount) * 100 : 0;
-      const isVip = c.status === 'CLIENT' && c.totalInvoiced > 0 && c.totalInvoiced >= vipThreshold;
+
+      // Check VIP criteria
+      const rawTags = c.fullData?.tags || '';
+      const clientTags = typeof rawTags === 'string'
+        ? rawTags.split(',').map((t: string) => t.trim().toUpperCase())
+        : Array.isArray(rawTags) ? rawTags.map((t: string) => String(t).trim().toUpperCase()) : [];
+      const hasVipTag = clientTags.includes('VIP');
+      const hasHighRevenue = c.totalInvoiced >= 5000;
+      const hasHighVolume = c.invoiceCount >= 10;
+      const isTopTier = c.totalInvoiced >= vipThreshold;
+
+      const isVip = c.status === 'CLIENT' && (hasVipTag || hasHighRevenue || hasHighVolume || isTopTier);
 
       // Find recurrence info for this client from invoices
       const clientDocs = invoices.filter(i => i.clientName.trim().toLowerCase() === c.name.trim().toLowerCase());
@@ -199,13 +343,27 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
       return { ...c, avgTicket, displayValue, winRate, isVip, hasRecurrence, nextRecurringDate };
     });
 
-    // Global Stats
-    const totalPortfolioValue = processedClients.filter(c => c.status === 'CLIENT').reduce((acc, c) => acc + c.totalInvoiced, 0);
-    const totalActiveClients = processedClients.filter(c => c.status === 'CLIENT').length;
+    // Global Stats (Period-Aware)
+    const isFiltered = dateRange !== 'ALL';
+    const totalPortfolioValue = isFiltered
+      ? processedClients.filter(c => c.status === 'CLIENT').reduce((acc, c) => acc + c.periodInvoiced, 0)
+      : processedClients.filter(c => c.status === 'CLIENT').reduce((acc, c) => acc + c.totalInvoiced, 0);
 
-    // Global Avg Ticket (Weighted by total invoice count)
-    const totalInvoicesCount = processedClients.reduce((acc, c) => acc + c.invoiceCount, 0);
+    const totalActiveClients = isFiltered
+      ? processedClients.filter(c => c.status === 'CLIENT' && c.periodInvoiceCount > 0).length
+      : processedClients.filter(c => c.status === 'CLIENT').length;
+
+    const totalInvoicesCount = isFiltered
+      ? processedClients.reduce((acc, c) => acc + c.periodInvoiceCount, 0)
+      : processedClients.reduce((acc, c) => acc + c.invoiceCount, 0);
+
     const avgGlobalTicket = totalInvoicesCount > 0 ? totalPortfolioValue / totalInvoicesCount : 0;
+
+    // Counts for tabs
+    const allCount = processedClients.length;
+    const vipCount = processedClients.filter(c => c.isVip).length;
+    const clientCount = processedClients.filter(c => c.status === 'CLIENT').length;
+    const prospectCount = processedClients.filter(c => c.status === 'PROSPECT').length;
 
     return {
       clients: processedClients,
@@ -215,25 +373,59 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
         avgGlobalTicket,
         totalPipelineValue,
         openOpportunitiesCount
+      },
+      counts: {
+        allCount,
+        vipCount,
+        clientCount,
+        prospectCount
       }
     };
 
-  }, [invoices, dbClients]);
+  }, [invoices, dbClients, dateRange, startDate, endDate]);
 
-  const filteredClients = clients.filter(c => {
-    const matchesSearch = c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.taxId.toLowerCase().includes(searchTerm.toLowerCase());
-    let matchesType = true;
-    if (currentFilter === 'CLIENT') matchesType = c.status === 'CLIENT';
-    if (currentFilter === 'PROSPECT') matchesType = c.status === 'PROSPECT';
-    if (currentFilter === 'VIP') matchesType = c.isVip;
-    return matchesSearch && matchesType;
-  }).sort((a, b) => {
-    if (a.isVip && !b.isVip) return -1;
-    if (!a.isVip && b.isVip) return 1;
-    if (b.displayValue === a.displayValue) return b.lastInteraction.getTime() - a.lastInteraction.getTime();
-    return b.displayValue - a.displayValue;
-  });
+  const filteredClients = useMemo(() => {
+    return clients.filter(c => {
+      // 1. Search Query
+      const q = searchTerm.toLowerCase().trim();
+      const rawTags = c.fullData?.tags || '';
+      const tagsStr = (typeof rawTags === 'string' ? rawTags : Array.isArray(rawTags) ? rawTags.join(' ') : '').toLowerCase();
+      const matchesSearch = !q ||
+        c.name.toLowerCase().includes(q) ||
+        c.taxId.toLowerCase().includes(q) ||
+        (c.fullData?.email || '').toLowerCase().includes(q) ||
+        (c.fullData?.phone || '').toLowerCase().includes(q) ||
+        tagsStr.includes(q);
+
+      // 2. Status / VIP Tab
+      let matchesType = true;
+      if (currentFilter === 'CLIENT') matchesType = c.status === 'CLIENT';
+      if (currentFilter === 'PROSPECT') matchesType = c.status === 'PROSPECT';
+      if (currentFilter === 'VIP') matchesType = c.isVip;
+
+      // 3. Tag Filter
+      let matchesTag = true;
+      if (selectedTag !== 'ALL') {
+        const clientTags = typeof rawTags === 'string'
+          ? rawTags.split(',').map((t: string) => t.trim().toLowerCase())
+          : Array.isArray(rawTags) ? rawTags.map((t: string) => String(t).trim().toLowerCase()) : [];
+        matchesTag = clientTags.includes(selectedTag.toLowerCase());
+      }
+
+      // 4. Date Range Filter
+      let matchesDate = true;
+      if (dateRange !== 'ALL' && startDate && endDate) {
+        matchesDate = c.hasActivityInPeriod || c.wasCreatedInPeriod;
+      }
+
+      return matchesSearch && matchesType && matchesTag && matchesDate;
+    }).sort((a, b) => {
+      if (a.isVip && !b.isVip) return -1;
+      if (!a.isVip && b.isVip) return 1;
+      if (b.displayValue === a.displayValue) return b.lastInteraction.getTime() - a.lastInteraction.getTime();
+      return b.displayValue - a.displayValue;
+    });
+  }, [clients, searchTerm, currentFilter, selectedTag, dateRange, startDate, endDate]);
 
   const totalPages = Math.ceil(filteredClients.length / ITEMS_PER_PAGE);
   const currentClients = filteredClients.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
@@ -264,7 +456,7 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
         </button>
       </div>
 
-      {/* KPI Section - Standard (Always Visible) */}
+      {/* KPI Section - Standard (Period-Aware) */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-6 pb-4 md:pb-0">
         {/* Card 1: Active Clients */}
         <div className="bg-white p-4 md:p-6 rounded-[1.5rem] md:rounded-[2rem] shadow-sm border border-slate-50 relative overflow-hidden group hover:shadow-md transition-all">
@@ -273,7 +465,9 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
             <div className="flex items-center gap-2 md:gap-3 mb-2 md:mb-4">
               <div className="p-2 bg-blue-50 text-blue-600 rounded-lg md:rounded-xl"><Users className="w-4 h-4 md:w-6 md:h-6" /></div>
             </div>
-            <p className="text-slate-400 text-[10px] md:text-xs font-bold uppercase tracking-widest">Clientes Activos</p>
+            <p className="text-slate-400 text-[10px] md:text-xs font-bold uppercase tracking-widest truncate">
+              {dateRange !== 'ALL' ? 'Clientes Activos (Periodo)' : 'Clientes Activos'}
+            </p>
             <h3 className="text-lg md:text-2xl font-bold text-[#1c2938] mt-0.5 md:mt-1 tracking-tight">{stats.totalActiveClients}</h3>
           </div>
         </div>
@@ -285,7 +479,9 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
             <div className="flex items-center gap-2 md:gap-3 mb-2 md:mb-4">
               <div className="p-2 bg-amber-50 text-amber-600 rounded-lg md:rounded-xl"><Wallet className="w-4 h-4 md:w-6 md:h-6" /></div>
             </div>
-            <p className="text-slate-400 text-[10px] md:text-xs font-bold uppercase tracking-widest truncate">Valor Cartera (Fac.)</p>
+            <p className="text-slate-400 text-[10px] md:text-xs font-bold uppercase tracking-widest truncate">
+              {dateRange !== 'ALL' ? 'Valor Cartera (Periodo)' : 'Valor Cartera (Fac.)'}
+            </p>
             <h3 className="text-lg md:text-2xl font-bold text-[#1c2938] mt-0.5 md:mt-1 tracking-tight">{currencySymbol} {stats.totalPortfolioValue.toLocaleString()}</h3>
           </div>
         </div>
@@ -297,7 +493,9 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
             <div className="flex items-center gap-2 md:gap-3 mb-2 md:mb-4">
               <div className="p-2 bg-purple-50 text-purple-600 rounded-lg md:rounded-xl"><BarChart3 className="w-4 h-4 md:w-6 md:h-6" /></div>
             </div>
-            <p className="text-slate-400 text-[10px] md:text-xs font-bold uppercase tracking-widest truncate">Ticket Promedio</p>
+            <p className="text-slate-400 text-[10px] md:text-xs font-bold uppercase tracking-widest truncate">
+              {dateRange !== 'ALL' ? 'Ticket Prom. (Periodo)' : 'Ticket Promedio'}
+            </p>
             <h3 className="text-lg md:text-2xl font-bold text-[#1c2938] mt-0.5 md:mt-1 tracking-tight">{currencySymbol} {stats.avgGlobalTicket.toLocaleString(undefined, { maximumFractionDigits: 0 })}</h3>
           </div>
         </div>
@@ -312,7 +510,9 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
             </div>
 
             <div>
-              <p className="text-slate-400 text-[10px] md:text-xs font-bold uppercase tracking-widest mb-0.5 md:mb-1">Oportunidades</p>
+              <p className="text-slate-400 text-[10px] md:text-xs font-bold uppercase tracking-widest mb-0.5 md:mb-1 truncate">
+                {dateRange !== 'ALL' ? 'Oportunidades (Periodo)' : 'Oportunidades'}
+              </p>
               {stats.totalPipelineValue > 0 ? (
                 <>
                   <h3 className="text-base md:text-2xl font-bold leading-tight mb-0.5 md:mb-1 truncate">{currencySymbol} {stats.totalPipelineValue.toLocaleString()}</h3>
@@ -328,24 +528,149 @@ const ClientList: React.FC<ClientListProps> = ({ invoices, dbClients = [], onSel
         </div>
       </div>
 
-      {/* FILTERS & SEARCH */}
-      <div className="flex flex-col md:flex-row gap-4 items-center bg-white p-2 rounded-[2rem] border border-slate-50 shadow-sm">
-        <div className="flex bg-slate-100 p-1.5 rounded-2xl w-full md:w-auto overflow-x-auto">
-          {(['ALL', 'VIP', 'CLIENT', 'PROSPECT'] as const).map(f => (
+      {/* FILTERS & SEARCH TOOLBAR */}
+      <div className="space-y-4 bg-white p-4 md:p-6 rounded-[2rem] border border-slate-100 shadow-sm">
+        {/* ROW 1: STATUS TABS & SEARCH */}
+        <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center">
+          <div className="flex bg-slate-100 p-1.5 rounded-2xl w-full md:w-auto overflow-x-auto shrink-0">
+            {(['ALL', 'VIP', 'CLIENT', 'PROSPECT'] as const).map(f => {
+              const label = f === 'ALL' ? 'Todos' : f === 'VIP' ? 'VIP' : f === 'CLIENT' ? 'Clientes' : 'Prospectos';
+              const count = f === 'ALL' ? counts.allCount : f === 'VIP' ? counts.vipCount : f === 'CLIENT' ? counts.clientCount : counts.prospectCount;
+              return (
+                <button
+                  key={f}
+                  onClick={() => onFilterChange?.(f)}
+                  className={`flex-1 md:flex-none px-4 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wide transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${currentFilter === f ? (f === 'VIP' ? 'bg-white text-amber-600 shadow-sm' : 'bg-white text-[#1c2938] shadow-sm') : 'text-slate-400 hover:text-slate-600'}`}
+                >
+                  <span>{label}</span>
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-extrabold ${currentFilter === f ? (f === 'VIP' ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-[#1c2938]') : 'bg-slate-200/60 text-slate-500'}`}>
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex-1 relative group w-full">
+            <Search className="absolute left-4 top-3.5 w-5 h-5 text-slate-400 group-focus-within:text-[#27bea5] transition-colors" />
+            <input
+              type="text"
+              placeholder="Buscar por cliente, RUC, correo, etiqueta..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full h-full pl-12 pr-10 py-3 bg-slate-50 border border-slate-100 rounded-2xl text-sm font-medium text-[#1c2938] focus:bg-white focus:border-[#27bea5] focus:ring-1 focus:ring-[#27bea5] outline-none transition-all"
+            />
+            {searchTerm && (
+              <button onClick={() => setSearchTerm('')} className="absolute right-3.5 top-3.5 text-slate-400 hover:text-slate-600">
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* ROW 2: DATE RANGE SELECTOR & TAG FILTER */}
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 pt-3 border-t border-slate-100">
+          <div className="flex items-center gap-2 flex-wrap w-full lg:w-auto">
+            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5 mr-1">
+              <Calendar className="w-3.5 h-3.5 text-[#27bea5]" /> Periodo:
+            </span>
+
+            <div className="flex bg-slate-100 p-1 rounded-xl overflow-x-auto max-w-full">
+              {[
+                { id: 'ALL', label: 'Todo el Historial' },
+                { id: 'THIS_MONTH', label: 'Este Mes' },
+                { id: 'LAST_3_MONTHS', label: 'Últimos 3 Meses' },
+                { id: 'THIS_YEAR', label: 'Este Año' },
+                { id: 'CUSTOM', label: 'Personalizado' },
+              ].map(d => (
+                <button
+                  key={d.id}
+                  onClick={() => setDateRange(d.id as ClientDateRange)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                    dateRange === d.id
+                      ? 'bg-[#1c2938] text-white shadow-sm'
+                      : 'text-slate-500 hover:text-[#1c2938]'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Custom Date Pickers */}
+            {dateRange === 'CUSTOM' && (
+              <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 animate-in fade-in text-xs font-semibold text-slate-600">
+                <span>Desde:</span>
+                <input
+                  type="date"
+                  value={customStart}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs outline-none focus:border-[#27bea5]"
+                />
+                <span>Hasta:</span>
+                <input
+                  type="date"
+                  value={customEnd}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs outline-none focus:border-[#27bea5]"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap w-full lg:w-auto justify-end">
+            {/* Tag Filter Dropdown */}
+            {availableTags.length > 0 && (
+              <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
+                <Tag className="w-3.5 h-3.5 text-slate-400" />
+                <span className="text-xs font-bold text-slate-500">Etiqueta:</span>
+                <select
+                  value={selectedTag}
+                  onChange={(e) => setSelectedTag(e.target.value)}
+                  className="bg-transparent text-xs font-bold text-[#1c2938] outline-none cursor-pointer"
+                >
+                  <option value="ALL">Todas</option>
+                  {availableTags.map(tag => (
+                    <option key={tag} value={tag}>{tag}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Reset Filters button if any active */}
+            {(dateRange !== 'ALL' || selectedTag !== 'ALL' || searchTerm !== '' || currentFilter !== 'ALL') && (
+              <button
+                onClick={() => {
+                  setDateRange('ALL');
+                  setSelectedTag('ALL');
+                  setSearchTerm('');
+                  onFilterChange?.('ALL');
+                }}
+                className="text-xs font-bold text-slate-500 hover:text-red-600 transition-colors flex items-center gap-1 px-3 py-1.5 rounded-xl hover:bg-red-50 bg-slate-50 border border-slate-100"
+              >
+                <X className="w-3.5 h-3.5" /> Limpiar filtros
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* ACTIVE FILTER SUMMARY PILL */}
+        {dateRange !== 'ALL' && (
+          <div className="flex items-center justify-between bg-[#27bea5]/10 border border-[#27bea5]/20 text-[#1c2938] px-4 py-2.5 rounded-xl text-xs font-medium animate-in fade-in">
+            <span className="flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-[#27bea5]" />
+              <span>
+                Filtrado por <strong>{dateRangeLabel}</strong>: mostrando <strong>{filteredClients.length}</strong> de {clients.length} contactos con actividad en este rango.
+              </span>
+            </span>
             <button
-              key={f}
-              onClick={() => onFilterChange?.(
-f)}
-              className={`flex-1 md:flex-none px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wide transition-all ${currentFilter === f ? (f === 'VIP' ? 'bg-white text-amber-600 shadow-sm' : 'bg-white text-[#1c2938] shadow-sm') : 'text-slate-400'}`}
+              onClick={() => setDateRange('ALL')}
+              className="text-xs text-[#27bea5] font-bold hover:underline ml-2 whitespace-nowrap"
             >
-              {f === 'ALL' ? 'Todos' : f === 'VIP' ? 'VIP' : f === 'CLIENT' ? 'Clientes' : 'Prospectos'}
+              Ver todo el historial
             </button>
-          ))}
-        </div>
-        <div className="flex-1 relative group w-full">
-          <Search className="absolute left-4 top-3.5 w-5 h-5 text-slate-400 group-focus-within:text-[#27bea5] transition-colors" />
-          <input type="text" placeholder="Buscar cliente..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="w-full h-full pl-12 pr-6 py-3 bg-transparent border-none rounded-2xl text-sm font-medium text-[#1c2938] focus:bg-slate-50 focus:ring-0 outline-none" />
-        </div>
+          </div>
+        )}
       </div>
 
       {filteredClients.length > 0 ? (
@@ -369,7 +694,12 @@ f)}
                 </div>
                 <div className="text-right flex flex-col items-end gap-1">
                   <p className="font-bold text-[#1c2938] text-sm">{currencySymbol} {client.displayValue.toLocaleString()}</p>
-                  {client.isVip && <span className="text-[9px] font-bold text-amber-600 uppercase tracking-widest">VIP</span>}
+                  {dateRange !== 'ALL' && (
+                    <span className="text-[9px] text-slate-400">
+                      Hist: {currencySymbol} {(client.status === 'PROSPECT' ? client.totalQuoted : client.totalInvoiced).toLocaleString()}
+                    </span>
+                  )}
+                  {client.isVip && <span className="text-[9px] font-bold text-amber-600 uppercase tracking-widest flex items-center gap-0.5"><Crown className="w-2.5 h-2.5 fill-amber-600" /> VIP</span>}
                   {client.hasRecurrence && client.nextRecurringDate && (
                     <span className="text-[8px] bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded font-bold uppercase tracking-tight">
                       Recurrente: {new Date(client.nextRecurringDate).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}
@@ -386,7 +716,7 @@ f)}
               <div
                 key={client.name}
                 onClick={() => onSelectClient && onSelectClient(client.name)}
-                className={`rounded-[2rem] p-6 border shadow-sm hover:shadow-xl transition-all duration-300 group relative flex flex-col justify-between h-[340px] cursor-pointer ${client.isVip ? 'bg-gradient-to-br from-amber-50/50 to-white border-amber-100' : 'bg-white border-slate-50 hover:border-[#27bea5]/30'}`}
+                className={`rounded-[2rem] p-6 border shadow-sm hover:shadow-xl transition-all duration-300 group relative flex flex-col justify-between h-[350px] cursor-pointer ${client.isVip ? 'bg-gradient-to-br from-amber-50/50 to-white border-amber-100' : 'bg-white border-slate-50 hover:border-[#27bea5]/30'}`}
               >
                 <div className="flex justify-between items-start mb-4">
                   <div className={`w-14 h-14 rounded-2xl flex items-center justify-center text-lg font-bold shadow-sm ${client.isVip ? 'bg-amber-100 text-amber-700' : getRandomColor(client.name)}`}>
@@ -399,12 +729,47 @@ f)}
                 </div>
                 <div className="flex-1">
                   <h3 className="text-xl font-bold text-[#1c2938] leading-tight line-clamp-2 mb-1 group-hover:text-[#27bea5] transition-colors">{client.name}</h3>
-                  <p className="text-xs text-slate-400 font-mono mb-4">{client.taxId}</p>
-                  <div className="space-y-3">
+                  <p className="text-xs text-slate-400 font-mono mb-2">{client.taxId}</p>
+
+                  {/* Client Tags (if available) */}
+                  {client.fullData?.tags && (
+                    <div className="flex flex-wrap gap-1 mb-3">
+                      {(typeof client.fullData.tags === 'string' ? client.fullData.tags.split(',') : []).slice(0, 3).map((t: string, idx: number) => {
+                        const trimmed = t.trim();
+                        if (!trimmed) return null;
+                        const isVipTag = trimmed.toUpperCase() === 'VIP';
+                        return (
+                          <span
+                            key={idx}
+                            className={`text-[9px] px-2 py-0.5 rounded-md font-semibold ${
+                              isVipTag
+                                ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {trimmed}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
                     <div className="flex justify-between items-center text-sm">
-                      <span className="text-slate-400 font-medium">{client.status === 'PROSPECT' ? 'Valor Potencial' : 'Facturado Total'}</span>
+                      <span className="text-slate-400 font-medium">
+                        {client.status === 'PROSPECT' ? 'Valor Potencial' : 'Facturado'}
+                        {dateRange !== 'ALL' && ' (Periodo)'}
+                      </span>
                       <span className="font-bold text-[#1c2938]">{currencySymbol} {client.displayValue.toLocaleString()}</span>
                     </div>
+
+                    {dateRange !== 'ALL' && (
+                      <div className="flex justify-between items-center text-[10px] text-slate-400">
+                        <span>Total Histórico:</span>
+                        <span className="font-semibold">{currencySymbol} {(client.status === 'PROSPECT' ? client.totalQuoted : client.totalInvoiced).toLocaleString()}</span>
+                      </div>
+                    )}
+
                     {client.hasRecurrence && client.nextRecurringDate && (
                       <div className="flex justify-between items-center text-[11px] bg-emerald-50 text-emerald-800 px-3 py-1.5 rounded-xl border border-emerald-100/50 mt-1">
                         <span className="font-medium flex items-center gap-1">

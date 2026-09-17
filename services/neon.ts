@@ -683,6 +683,7 @@ export const fetchClientsFromDb = async (userId: string): Promise<DbClient[]> =>
       ALTER TABLE clients ADD COLUMN IF NOT EXISTS phone TEXT;
       ALTER TABLE clients ADD COLUMN IF NOT EXISTS tags TEXT;
       ALTER TABLE clients ADD COLUMN IF NOT EXISTS notes TEXT;
+      ALTER TABLE clients ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT NOW();
       ALTER TABLE clients ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();
 
       ALTER TABLE prospects ADD COLUMN IF NOT EXISTS tax_id TEXT;
@@ -700,12 +701,12 @@ export const fetchClientsFromDb = async (userId: string): Promise<DbClient[]> =>
 
     // 2. Fetch Separately to isolate potential table errors
     const clientsRes = await client.query(
-      `SELECT id, name, tax_id, email, address, phone, tags, notes, stripe_customer_id, 'CLIENT' as status FROM clients WHERE user_id = $1`,
+      `SELECT id, name, tax_id, email, address, phone, tags, notes, stripe_customer_id, COALESCE(created_at, updated_at, NOW()) as created_at, 'CLIENT' as status FROM clients WHERE user_id = $1`,
       [userId]
     );
 
     const prospectsRes = await client.query(
-      `SELECT id, name, tax_id, email, address, phone, tags, notes, stripe_customer_id, 'PROSPECT' as status FROM prospects WHERE user_id = $1`,
+      `SELECT id, name, tax_id, email, address, phone, tags, notes, stripe_customer_id, COALESCE(created_at, updated_at, NOW()) as created_at, 'PROSPECT' as status FROM prospects WHERE user_id = $1`,
       [userId]
     );
 
@@ -723,7 +724,8 @@ export const fetchClientsFromDb = async (userId: string): Promise<DbClient[]> =>
       tags: row.tags,
       notes: row.notes,
       stripeCustomerId: row.stripe_customer_id,
-      status: (row.status || 'PROSPECT') as 'CLIENT' | 'PROSPECT'
+      status: (row.status || 'PROSPECT') as 'CLIENT' | 'PROSPECT',
+      createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined
     }));
 
   } catch (error) {
