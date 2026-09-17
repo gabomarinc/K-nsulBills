@@ -18,6 +18,7 @@ interface ClientDetailProps {
   onUpdateClientContact: (oldName: string, newContact: DbClient) => void;
   onCreateDocument?: (type: 'Invoice' | 'Quote', clientData: DbClient) => void; // Updated prop signature
   onDeleteClient?: (id: string, name: string) => void;
+  onToggleVip?: (clientName: string, makeVip: boolean) => void;
   currencySymbol: string;
   stripeSecretKey?: string;
   issuer: UserProfile; // NEW
@@ -34,6 +35,7 @@ const ClientDetail: React.FC<ClientDetailProps> = ({
   onUpdateClientContact,
   onCreateDocument,
   onDeleteClient,
+  onToggleVip,
   currencySymbol,
   stripeSecretKey,
   issuer, // NEW
@@ -119,13 +121,26 @@ const ClientDetail: React.FC<ClientDetailProps> = ({
     // Determine status
     const isProspect = dbClientData?.status === 'PROSPECT' || (!dbClientData && clientDocs.length > 0 && !clientDocs.some(i => i.type === 'Invoice'));
 
-    // VIP Logic
+    // Average revenue calculation across all client invoices
+    const clientRevenues = new Map<string, number>();
+    invoices.forEach(inv => {
+      if (inv.type === 'Invoice' && inv.status !== 'Borrador' && inv.status !== 'Rechazada' && inv.clientName) {
+        const key = inv.clientName.trim().toLowerCase();
+        clientRevenues.set(key, (clientRevenues.get(key) || 0) + inv.total);
+      }
+    });
+    const totalRevAcrossClients = Array.from(clientRevenues.values()).reduce((a, b) => a + b, 0);
+    const avgRevPerClient = clientRevenues.size > 0 ? totalRevAcrossClients / clientRevenues.size : 0;
+
+    // VIP Logic: Above Average Revenue OR manual VIP tag (unless NO_VIP)
     const rawTags = (optimisticOverrides.tags ?? dbClientData?.tags) || '';
     const clientTags = typeof rawTags === 'string'
       ? rawTags.split(',').map(t => t.trim().toUpperCase())
       : [];
     const hasVipTag = clientTags.includes('VIP');
-    const isVip = hasVipTag || totalRevenue >= 5000 || clientDocs.length >= 10;
+    const hasNoVipTag = clientTags.includes('NO_VIP');
+    const isAboveAverage = totalRevenue > avgRevPerClient && totalRevenue > 0;
+    const isVip = hasVipTag || (!hasNoVipTag && isAboveAverage);
 
     let nextRecurringInvoice: Invoice | null = null;
     let configuredCycles = 1;
@@ -411,7 +426,23 @@ const ClientDetail: React.FC<ClientDetailProps> = ({
                  <div>
                     <h1 className="text-3xl font-bold text-[#1c2938] flex items-center gap-3">
                        {clientName}
-                       {stats.isVip && <span className="bg-amber-100 text-amber-700 text-xs px-2 py-1 rounded-lg border border-amber-200 uppercase tracking-widest font-bold flex items-center gap-1"><Crown className="w-3 h-3" /> VIP</span>}
+                        {onToggleVip ? (
+                          <button
+                            type="button"
+                            onClick={() => onToggleVip(clientName, !stats.isVip)}
+                            title={stats.isVip ? "Quitar estado VIP" : "Marcar como VIP"}
+                            className={`text-xs px-2.5 py-1 rounded-lg border uppercase tracking-widest font-bold flex items-center gap-1 transition-all ${
+                              stats.isVip
+                                ? 'bg-amber-100 text-amber-700 border-amber-300 hover:bg-amber-200'
+                                : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-amber-50 hover:text-amber-700 hover:border-amber-300'
+                            }`}
+                          >
+                            <Crown className={`w-3.5 h-3.5 ${stats.isVip ? 'fill-amber-700' : ''}`} />
+                            {stats.isVip ? 'VIP' : 'Hacer VIP'}
+                          </button>
+                        ) : (
+                          stats.isVip && <span className="bg-amber-100 text-amber-700 text-xs px-2 py-1 rounded-lg border border-amber-200 uppercase tracking-widest font-bold flex items-center gap-1"><Crown className="w-3 h-3" /> VIP</span>
+                        )}
                        {stats.isProspect && <span className="bg-purple-100 text-purple-700 text-xs px-2 py-1 rounded-lg border border-purple-200 uppercase tracking-widest font-bold flex items-center gap-1"><Sparkles className="w-3 h-3" /> Prospecto</span>}
                     </h1>
                     <div className="flex items-center gap-4 text-sm text-slate-500 mt-1">

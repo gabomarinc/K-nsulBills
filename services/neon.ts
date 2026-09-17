@@ -1325,6 +1325,27 @@ export const deleteClientFromDb = async (id: string, userId: string): Promise<bo
 };
 
 /**
+ * BULK DELETE CLIENTS/PROSPECTS
+ */
+export const deleteClientsBulkFromDb = async (ids: string[], userId: string): Promise<boolean> => {
+  if (!ids.length) return true;
+  const client = getDbClient();
+  if (!client) return false;
+  try {
+    await client.connect();
+    await client.query('DELETE FROM clients WHERE id = ANY($1) AND user_id = $2', [ids, userId]);
+    await client.query('DELETE FROM prospects WHERE id = ANY($1) AND user_id = $2', [ids, userId]);
+    await client.end();
+    
+    logAuditAction(userId, 'BULK_DELETE_CLIENTS', { count: ids.length, ids });
+    return true;
+  } catch (error) {
+    console.error("Bulk Delete Clients Error:", error);
+    return false;
+  }
+};
+
+/**
  * YAPPY CONECTOR HELPERS
  */
 export const getYappySecretByApiKey = async (apiKey: string): Promise<string | null> => {

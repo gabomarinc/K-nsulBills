@@ -37,6 +37,7 @@ import {
   getUserByEmail,
   fetchClientsFromDb,
   deleteClientFromDb,
+  deleteClientsBulkFromDb,
   fetchCatalogItemsFromDb,
   saveCatalogItemToDb,
   deleteCatalogItemFromDb
@@ -886,6 +887,71 @@ const AppContent: React.FC = () => {
     }
   };
 
+  const handleDeleteClientsBulk = async (clientsToDelete: { id?: string; name: string }[]) => {
+    if (!currentUser || clientsToDelete.length === 0) return;
+
+    const count = clientsToDelete.length;
+    const confirmed = await alert.confirm({
+      title: '¿Eliminar Clientes Seleccionados?',
+      message: `¿Estás seguro que deseas eliminar los ${count} clientes seleccionados? Esta acción es irreversible.`,
+      confirmText: `Sí, Eliminar (${count})`,
+      cancelText: 'Cancelar',
+      type: 'danger'
+    });
+
+    if (confirmed) {
+      const idsToDelete = clientsToDelete.map(c => c.id).filter(Boolean) as string[];
+      const namesToDelete = clientsToDelete.map(c => c.name.trim().toLowerCase());
+
+      if (idsToDelete.length > 0) {
+        await deleteClientsBulkFromDb(idsToDelete, currentUser.id);
+      }
+
+      setDbClients(prev => prev.filter(c => !idsToDelete.includes(c.id || '') && !namesToDelete.includes(c.name.trim().toLowerCase())));
+
+      if (selectedClientName && namesToDelete.includes(selectedClientName.trim().toLowerCase())) {
+        setSelectedClientName(null);
+        handleNavigate(AppView.CLIENTS);
+      }
+
+      alert.addToast('info', 'Clientes Eliminados', `Se eliminaron ${count} clientes correctamente.`);
+    }
+  };
+
+  const handleToggleVip = async (clientName: string, makeVip: boolean) => {
+    if (!currentUser) return;
+    const existing = dbClients.find(c => c.name.trim().toLowerCase() === clientName.trim().toLowerCase());
+    const rawTags = existing?.tags || '';
+    let tagList = (typeof rawTags === 'string' ? rawTags.split(',') : []).map(t => t.trim()).filter(Boolean);
+
+    tagList = tagList.filter(t => t.toUpperCase() !== 'VIP' && t.toUpperCase() !== 'NO_VIP');
+
+    if (makeVip) {
+      tagList.push('VIP');
+    } else {
+      tagList.push('NO_VIP');
+    }
+
+    const updatedTags = tagList.join(', ');
+
+    const clientToSave: DbClient = {
+      ...existing,
+      name: clientName,
+      tags: updatedTags,
+      id: existing?.id
+    };
+
+    const status = existing?.status || 'CLIENT';
+    const res = await saveClientToDb(clientToSave, currentUser.id, status);
+    if (res.success) {
+      const updatedClients = await fetchClientsFromDb(currentUser.id);
+      if (updatedClients) setDbClients(updatedClients);
+      alert.addToast('success', makeVip ? 'Cliente Marcado como VIP' : 'Estado VIP Removido', `${clientName} ahora ${makeVip ? 'es' : 'no es'} VIP.`);
+    } else {
+      alert.addToast('error', 'Error al actualizar VIP', res.error || 'No se pudo guardar el cambio.');
+    }
+  };
+
   const handleDeleteInvoice = async (id: string) => {
     if (!currentUser) return;
 
@@ -1105,6 +1171,9 @@ const AppContent: React.FC = () => {
           currentFilter={clientFilter}
           onFilterChange={(filter) => handleNavigate(AppView.CLIENTS, { filter })}
           onSelectClient={(name) => handleNavigate(AppView.CLIENT_DETAIL, { name })}
+          onDeleteClientsBulk={handleDeleteClientsBulk}
+          onDeleteClient={handleDeleteClient}
+          onToggleVip={handleToggleVip}
           onRefresh={async () => {
             if (currentUser) {
               const [clients, docs] = await Promise.all([
@@ -1153,7 +1222,7 @@ const AppContent: React.FC = () => {
         <TaxCalendar onBack={() => handleNavigate(AppView.ACCOUNTANT_DASHBOARD)} />
       )}
 
-      {activeView === AppView.CLIENT_DETAIL && selectedClientName && currentUser && (
+      {activeView === AppView.CLIENT_DETAIL && selectedClientName && (
         <ClientDetail 
           clientName={selectedClientName}
           invoices={invoices}
@@ -1170,6 +1239,7 @@ const AppContent: React.FC = () => {
           onUpdateClientContact={handleSaveClient}
           onCreateDocument={(type, data) => handleCreateDocumentForClient(data, type)}
           onDeleteClient={handleDeleteClient}
+          onToggleVip={handleToggleVip}
           currencySymbol={currentUser.defaultCurrency === 'EUR' ? '€' : '$'}
           stripeSecretKey={currentUser.paymentIntegration?.stripeSecretKey}
           onUpdateStatus={handleUpdateStatus}
