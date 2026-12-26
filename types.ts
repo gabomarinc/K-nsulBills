@@ -78,6 +78,7 @@ export type PartnerSchemeType = 'PERCENTAGE' | 'FIXED' | 'MIXED_ALWAYS' | 'MIXED
 
 export interface Partner {
   id: string;
+  clientId?: string; // Optional link when a Client is also a Partner
   name: string;
   category?: string;
   contactName?: string;

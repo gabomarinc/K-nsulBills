@@ -1466,6 +1466,7 @@ export const initializeSalesChannelsDb = async (userId: string): Promise<{ succe
       CREATE TABLE IF NOT EXISTS partners (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
+        client_id TEXT,
         name TEXT NOT NULL,
         category TEXT,
         contact_name TEXT,
@@ -1485,8 +1486,9 @@ export const initializeSalesChannelsDb = async (userId: string): Promise<{ succe
       );
     `);
 
-    // Ensure catalog_items has business_line_id
+    // Ensure catalog_items has business_line_id and partners has client_id
     await client.query(`ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS business_line_id TEXT;`).catch(() => {});
+    await client.query(`ALTER TABLE partners ADD COLUMN IF NOT EXISTS client_id TEXT;`).catch(() => {});
 
     await client.end();
     await logAuditAction(userId, 'ENABLE_SALES_CHANNELS_MODULE', { tablesInitialized: ['business_lines', 'partners'] });
@@ -1616,6 +1618,7 @@ export const fetchPartnersFromDb = async (userId: string): Promise<Partner[]> =>
       CREATE TABLE IF NOT EXISTS partners (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
+        client_id TEXT,
         name TEXT NOT NULL,
         category TEXT,
         contact_name TEXT,
@@ -1635,6 +1638,8 @@ export const fetchPartnersFromDb = async (userId: string): Promise<Partner[]> =>
       );
     `);
 
+    await client.query(`ALTER TABLE partners ADD COLUMN IF NOT EXISTS client_id TEXT;`).catch(() => {});
+
     const result = await client.query(
       'SELECT * FROM partners WHERE user_id = $1 ORDER BY created_at DESC',
       [userId]
@@ -1643,6 +1648,7 @@ export const fetchPartnersFromDb = async (userId: string): Promise<Partner[]> =>
 
     return result.rows.map(row => ({
       id: row.id,
+      clientId: row.client_id || undefined,
       name: row.name,
       category: row.category || undefined,
       contactName: row.contact_name || undefined,
@@ -1675,6 +1681,7 @@ export const savePartnerToDb = async (partner: Partner, userId: string): Promise
       CREATE TABLE IF NOT EXISTS partners (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
+        client_id TEXT,
         name TEXT NOT NULL,
         category TEXT,
         contact_name TEXT,
@@ -1694,13 +1701,16 @@ export const savePartnerToDb = async (partner: Partner, userId: string): Promise
       );
     `);
 
+    await client.query(`ALTER TABLE partners ADD COLUMN IF NOT EXISTS client_id TEXT;`).catch(() => {});
+
     await client.query(
       `INSERT INTO partners (
-        id, user_id, name, category, contact_name, email, phone, notes, status, color,
+        id, user_id, client_id, name, category, contact_name, email, phone, notes, status, color,
         default_business_line_id, flow_type, scheme_type, percentage_rate, fixed_amount, threshold_amount, updated_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NOW())
       ON CONFLICT (id) DO UPDATE SET
+        client_id = EXCLUDED.client_id,
         name = EXCLUDED.name,
         category = EXCLUDED.category,
         contact_name = EXCLUDED.contact_name,
@@ -1719,6 +1729,7 @@ export const savePartnerToDb = async (partner: Partner, userId: string): Promise
       [
         partner.id,
         userId,
+        partner.clientId || null,
         partner.name,
         partner.category || null,
         partner.contactName || null,

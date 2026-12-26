@@ -4,9 +4,11 @@ import {
   ArrowLeft, Mail, MapPin, Building2, Crown, 
   Clock, CheckCircle2, FileText, FileBadge, 
   TrendingUp, Edit2, Calendar, Save, X, Phone,
-  ExternalLink, Send, Wallet, Trash2, Tag, StickyNote, Plus, Check, Sparkles, CreditCard, Search, User, Building, Loader2
+  ExternalLink, Send, Wallet, Trash2, Tag, StickyNote, Plus, Check, Sparkles, CreditCard, Search, User, Building, Loader2, Handshake, ArrowUpRight, ArrowDownLeft
 } from 'lucide-react';
-import { Invoice, InvoiceStatus, DbClient, UserProfile } from '../types';
+import { Invoice, InvoiceStatus, DbClient, UserProfile, Partner, BusinessLine, PartnerFlowType, PartnerSchemeType } from '../types';
+import { PARTNER_COLORS, formatPartnerDealSummary } from '../services/salesChannelsService';
+import { useAlert } from './AlertSystem';
 import MultiDocumentEmailModal from './MultiDocumentEmailModal';
 
 interface ClientDetailProps {
@@ -24,6 +26,12 @@ interface ClientDetailProps {
   issuer: UserProfile; // NEW
   onUpdateStatus?: (id: string, status: InvoiceStatus, extras?: Partial<Invoice>) => void;
   onSaveBatch?: (invoices: Invoice[]) => Promise<void>;
+  salesChannelsEnabled?: boolean;
+  partners?: Partner[];
+  businessLines?: BusinessLine[];
+  onSavePartner?: (partner: Partner) => Promise<void>;
+  onDeletePartner?: (partnerId: string) => Promise<void>;
+  onNavigatePartners?: () => void;
 }
 
 const ClientDetail: React.FC<ClientDetailProps> = ({ 
@@ -40,9 +48,129 @@ const ClientDetail: React.FC<ClientDetailProps> = ({
   stripeSecretKey,
   issuer, // NEW
   onUpdateStatus,
-  onSaveBatch
+  onSaveBatch,
+  salesChannelsEnabled = false,
+  partners = [],
+  businessLines = [],
+  onSavePartner,
+  onDeletePartner,
+  onNavigatePartners
 }) => {
+  const alertSystem = useAlert();
   const [isEditingProfile, setIsEditingProfile] = useState(false);
+
+  // Linked Partner detection (by clientId or matching name)
+  const linkedPartner = useMemo(() => {
+    if (!salesChannelsEnabled) return undefined;
+    return partners.find(
+      p =>
+        (dbClientData?.id && p.clientId === dbClientData.id) ||
+        p.name.trim().toLowerCase() === clientName.trim().toLowerCase()
+    );
+  }, [salesChannelsEnabled, partners, dbClientData?.id, clientName]);
+
+  const [isEditingPartner, setIsEditingPartner] = useState(false);
+  const [isSavingPartner, setIsSavingPartner] = useState(false);
+  const [partnerForm, setPartnerForm] = useState<{
+    category: string;
+    flowType: PartnerFlowType;
+    schemeType: PartnerSchemeType;
+    percentageRate: number;
+    fixedAmount: number;
+    thresholdAmount: number;
+    defaultBusinessLineId: string;
+  }>({
+    category: 'Alianza Comercial',
+    flowType: 'OUTGOING',
+    schemeType: 'PERCENTAGE',
+    percentageRate: 20,
+    fixedAmount: 150,
+    thresholdAmount: 1200,
+    defaultBusinessLineId: '',
+  });
+
+  const openPartnerForm = () => {
+    if (linkedPartner) {
+      setPartnerForm({
+        category: linkedPartner.category || 'Alianza Comercial',
+        flowType: linkedPartner.flowType,
+        schemeType: linkedPartner.schemeType,
+        percentageRate: linkedPartner.percentageRate ?? 20,
+        fixedAmount: linkedPartner.fixedAmount ?? 150,
+        thresholdAmount: linkedPartner.thresholdAmount ?? 1200,
+        defaultBusinessLineId: linkedPartner.defaultBusinessLineId || '',
+      });
+    } else {
+      setPartnerForm({
+        category: 'Alianza Comercial',
+        flowType: 'OUTGOING',
+        schemeType: 'PERCENTAGE',
+        percentageRate: 20,
+        fixedAmount: 150,
+        thresholdAmount: 1200,
+        defaultBusinessLineId: '',
+      });
+    }
+    setIsEditingPartner(true);
+  };
+
+  const handleSaveClientAsPartner = async () => {
+    if (!onSavePartner) return;
+    setIsSavingPartner(true);
+    try {
+      const payload: Partner = linkedPartner
+        ? {
+            ...linkedPartner,
+            clientId: linkedPartner.clientId || dbClientData?.id,
+            name: clientName,
+            email: clientData.email || linkedPartner.email,
+            phone: clientData.phone || linkedPartner.phone,
+            category: partnerForm.category,
+            flowType: partnerForm.flowType,
+            schemeType: partnerForm.schemeType,
+            percentageRate: Number(partnerForm.percentageRate) || 0,
+            fixedAmount: Number(partnerForm.fixedAmount) || 0,
+            thresholdAmount: Number(partnerForm.thresholdAmount) || 0,
+            defaultBusinessLineId: partnerForm.defaultBusinessLineId || undefined,
+            status: 'ACTIVE',
+          }
+        : {
+            id: `prt_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+            clientId: dbClientData?.id,
+            name: clientName,
+            email: clientData.email || undefined,
+            phone: clientData.phone || undefined,
+            category: partnerForm.category,
+            status: 'ACTIVE',
+            color: PARTNER_COLORS[partners.length % PARTNER_COLORS.length],
+            defaultBusinessLineId: partnerForm.defaultBusinessLineId || undefined,
+            flowType: partnerForm.flowType,
+            schemeType: partnerForm.schemeType,
+            percentageRate: Number(partnerForm.percentageRate) || 0,
+            fixedAmount: Number(partnerForm.fixedAmount) || 0,
+            thresholdAmount: Number(partnerForm.thresholdAmount) || 0,
+          };
+      await onSavePartner(payload);
+      setIsEditingPartner(false);
+    } finally {
+      setIsSavingPartner(false);
+    }
+  };
+
+  const handleRemovePartnerRole = async () => {
+    if (!linkedPartner || !onDeletePartner) return;
+    const confirmed = await alertSystem.confirm({
+      title: '¿Quitar rol de Partner?',
+      message: `${clientName} seguirá existiendo como cliente con todo su historial, pero dejará de aparecer en tu lista de Partners.`,
+      confirmText: 'Sí, Quitar Rol',
+      cancelText: 'Cancelar',
+      type: 'danger',
+    });
+    if (confirmed) {
+      await onDeletePartner(linkedPartner.id);
+      setIsEditingPartner(false);
+    }
+  };
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [isSavingTag, setIsSavingTag] = useState(false);
@@ -444,6 +572,21 @@ const ClientDetail: React.FC<ClientDetailProps> = ({
                           stats.isVip && <span className="bg-amber-100 text-amber-700 text-xs px-2 py-1 rounded-lg border border-amber-200 uppercase tracking-widest font-bold flex items-center gap-1"><Crown className="w-3 h-3" /> VIP</span>
                         )}
                        {stats.isProspect && <span className="bg-purple-100 text-purple-700 text-xs px-2 py-1 rounded-lg border border-purple-200 uppercase tracking-widest font-bold flex items-center gap-1"><Sparkles className="w-3 h-3" /> Prospecto</span>}
+                       {salesChannelsEnabled && onSavePartner && (
+                         <button
+                           type="button"
+                           onClick={openPartnerForm}
+                           title={linkedPartner ? 'Editar acuerdo de Partner' : 'Marcar este cliente también como Partner'}
+                           className={`text-xs px-2.5 py-1 rounded-lg border uppercase tracking-widest font-bold flex items-center gap-1 transition-all ${
+                             linkedPartner
+                               ? 'bg-[#27bea5]/15 text-[#27bea5] border-[#27bea5]/40 hover:bg-[#27bea5]/25'
+                               : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-[#27bea5]/10 hover:text-[#27bea5] hover:border-[#27bea5]/30'
+                           }`}
+                         >
+                           <Handshake className="w-3.5 h-3.5" />
+                           {linkedPartner ? 'Partner' : 'Hacer Partner'}
+                         </button>
+                       )}
                     </h1>
                     <div className="flex items-center gap-4 text-sm text-slate-500 mt-1">
                        <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> Última actividad: {new Date(stats.lastInteraction).toLocaleDateString()}</span>
@@ -613,6 +756,201 @@ const ClientDetail: React.FC<ClientDetailProps> = ({
                   )}
                </div>
             </div>
+
+            {/* OPTIONAL MODULE: PARTNER ROLE CARD */}
+            {salesChannelsEnabled && onSavePartner && (
+              <div className={`bg-white p-6 rounded-[2rem] border shadow-sm space-y-4 transition-all ${linkedPartner ? 'border-[#27bea5]/40' : 'border-slate-100'}`}>
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-[#1c2938] flex items-center gap-2 text-sm uppercase tracking-wider">
+                    <Handshake className={`w-4 h-4 ${linkedPartner ? 'text-[#27bea5]' : 'text-slate-400'}`} />
+                    Rol de Partner
+                  </h3>
+                  {linkedPartner && !isEditingPartner && (
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#27bea5]/15 text-[#27bea5]">
+                      Activo
+                    </span>
+                  )}
+                </div>
+
+                {!isEditingPartner ? (
+                  linkedPartner ? (
+                    <div className="space-y-3">
+                      <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 space-y-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                            linkedPartner.flowType === 'INCOMING' ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'
+                          }`}>
+                            {linkedPartner.flowType === 'INCOMING' ? <ArrowDownLeft className="w-3 h-3" /> : <ArrowUpRight className="w-3 h-3" />}
+                            {linkedPartner.flowType === 'INCOMING' ? 'Cobramos' : 'Pagamos'}
+                          </span>
+                          {linkedPartner.category && (
+                            <span className="text-[10px] font-semibold text-slate-400">{linkedPartner.category}</span>
+                          )}
+                        </div>
+                        <p className="text-xs font-bold text-[#1c2938]">
+                          {formatPartnerDealSummary(linkedPartner, currencySymbol)}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={openPartnerForm}
+                          className="flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#1c2938] text-xs font-bold transition-colors flex items-center justify-center gap-1.5"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" /> Editar acuerdo
+                        </button>
+                        {onNavigatePartners && (
+                          <button
+                            type="button"
+                            onClick={onNavigatePartners}
+                            className="py-2 px-3 rounded-xl bg-[#27bea5]/10 hover:bg-[#27bea5]/20 text-[#27bea5] text-xs font-bold transition-colors"
+                          >
+                            Ver panel
+                          </button>
+                        )}
+                      </div>
+
+                      {onDeletePartner && (
+                        <button
+                          type="button"
+                          onClick={handleRemovePartnerRole}
+                          className="w-full py-1.5 text-[11px] font-semibold text-slate-400 hover:text-rose-500 transition-colors"
+                        >
+                          Quitar rol de Partner
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        ¿Este cliente también revende, refiere o comparte ingresos contigo? Márcalo como Partner para configurar su comisión o cuota fija.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={openPartnerForm}
+                        className="w-full py-2.5 px-4 rounded-xl bg-[#1c2938] hover:bg-[#27bea5] text-white text-xs font-bold transition-colors flex items-center justify-center gap-2"
+                      >
+                        <Handshake className="w-4 h-4" /> Marcar como Partner
+                      </button>
+                    </div>
+                  )
+                ) : (
+                  <div className="space-y-3 animate-in fade-in">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPartnerForm({ ...partnerForm, flowType: 'OUTGOING' })}
+                        className={`p-2 rounded-xl border text-[11px] font-bold transition-all ${
+                          partnerForm.flowType === 'OUTGOING'
+                            ? 'bg-blue-50 border-blue-400 text-blue-700'
+                            : 'bg-slate-50 border-slate-200 text-slate-500'
+                        }`}
+                      >
+                        Pagamos
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPartnerForm({ ...partnerForm, flowType: 'INCOMING' })}
+                        className={`p-2 rounded-xl border text-[11px] font-bold transition-all ${
+                          partnerForm.flowType === 'INCOMING'
+                            ? 'bg-emerald-50 border-emerald-400 text-emerald-700'
+                            : 'bg-slate-50 border-slate-200 text-slate-500'
+                        }`}
+                      >
+                        Cobramos
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Modalidad</label>
+                      <select
+                        value={partnerForm.schemeType}
+                        onChange={(e) => setPartnerForm({ ...partnerForm, schemeType: e.target.value as PartnerSchemeType })}
+                        className="w-full p-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-[#1c2938] outline-none focus:border-[#27bea5]"
+                      >
+                        <option value="PERCENTAGE">Solo Porcentaje (%)</option>
+                        <option value="FIXED">Cuota Fija ({currencySymbol})</option>
+                        <option value="MIXED_ALWAYS">Mixto (Fijo + %)</option>
+                        <option value="MIXED_THRESHOLD">Por Umbral (≥ monto % / &lt; fijo)</option>
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {partnerForm.schemeType === 'MIXED_THRESHOLD' && (
+                        <div className="col-span-2">
+                          <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Si venta ≥ ({currencySymbol})</label>
+                          <input
+                            type="number"
+                            value={partnerForm.thresholdAmount}
+                            onChange={(e) => setPartnerForm({ ...partnerForm, thresholdAmount: parseFloat(e.target.value) || 0 })}
+                            className="w-full p-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-[#1c2938] outline-none focus:border-[#27bea5]"
+                          />
+                        </div>
+                      )}
+                      {partnerForm.schemeType !== 'FIXED' && (
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Porcentaje %</label>
+                          <input
+                            type="number"
+                            step="0.5"
+                            value={partnerForm.percentageRate}
+                            onChange={(e) => setPartnerForm({ ...partnerForm, percentageRate: parseFloat(e.target.value) || 0 })}
+                            className="w-full p-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-[#1c2938] outline-none focus:border-[#27bea5]"
+                          />
+                        </div>
+                      )}
+                      {partnerForm.schemeType !== 'PERCENTAGE' && (
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Cuota Fija ({currencySymbol})</label>
+                          <input
+                            type="number"
+                            value={partnerForm.fixedAmount}
+                            onChange={(e) => setPartnerForm({ ...partnerForm, fixedAmount: parseFloat(e.target.value) || 0 })}
+                            className="w-full p-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-[#1c2938] outline-none focus:border-[#27bea5]"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {businessLines.length > 0 && (
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Línea Principal</label>
+                        <select
+                          value={partnerForm.defaultBusinessLineId}
+                          onChange={(e) => setPartnerForm({ ...partnerForm, defaultBusinessLineId: e.target.value })}
+                          className="w-full p-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium text-[#1c2938] outline-none focus:border-[#27bea5]"
+                        >
+                          <option value="">Cualquier línea</option>
+                          {businessLines.map((l) => (
+                            <option key={l.id} value={l.id}>{l.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingPartner(false)}
+                        className="flex-1 py-2 rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-100"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveClientAsPartner}
+                        disabled={isSavingPartner}
+                        className="flex-1 py-2 rounded-xl bg-[#27bea5] hover:bg-[#20a08a] text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
+                      >
+                        {isSavingPartner ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                        Guardar
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* TAGS CARD (OPERATIONAL) */}
             <div className="bg-white p-6 rounded-[2rem] border border-slate-100 shadow-sm relative overflow-hidden">

@@ -76,6 +76,7 @@ export default async function handler(req, res) {
       CREATE TABLE IF NOT EXISTS partners (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
+        client_id TEXT,
         name TEXT NOT NULL,
         category TEXT,
         contact_name TEXT,
@@ -95,10 +96,13 @@ export default async function handler(req, res) {
       );
     `);
 
+    await client.query(`ALTER TABLE partners ADD COLUMN IF NOT EXISTS client_id TEXT;`).catch(() => {});
+
     const userId = req.body?.userId || req.query.userId || auth.userId;
 
     const mapRow = (r) => ({
       id: r.id,
+      clientId: r.client_id || undefined,
       name: r.name,
       category: r.category || undefined,
       contactName: r.contact_name || undefined,
@@ -119,7 +123,7 @@ export default async function handler(req, res) {
 
     // --- GET /api/v1/partners ---
     if (req.method === 'GET') {
-      const { id, status, flowType, search } = req.query;
+      const { id, status, flowType, search, clientId } = req.query;
 
       if (id) {
         const { rows } = await client.query(
@@ -144,6 +148,11 @@ export default async function handler(req, res) {
       if (flowType) {
         params.push(String(flowType).toUpperCase());
         queryStr += ` AND flow_type = $${params.length}`;
+      }
+
+      if (clientId) {
+        params.push(clientId);
+        queryStr += ` AND client_id = $${params.length}`;
       }
 
       if (search) {
@@ -194,6 +203,7 @@ export default async function handler(req, res) {
       }
 
       const id = body.id || `prt_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const clientIdVal = body.clientId || body.client_id || null;
       const name = String(body.name).trim();
       const category = body.category || null;
       const contactName = body.contactName || body.contact_name || null;
@@ -215,11 +225,12 @@ export default async function handler(req, res) {
 
       await client.query(
         `INSERT INTO partners (
-          id, user_id, name, category, contact_name, email, phone, notes, status, color,
+          id, user_id, client_id, name, category, contact_name, email, phone, notes, status, color,
           default_business_line_id, flow_type, scheme_type, percentage_rate, fixed_amount, threshold_amount, updated_at
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NOW())
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW())
         ON CONFLICT (id) DO UPDATE SET
+          client_id = EXCLUDED.client_id,
           name = EXCLUDED.name,
           category = EXCLUDED.category,
           contact_name = EXCLUDED.contact_name,
@@ -236,7 +247,7 @@ export default async function handler(req, res) {
           threshold_amount = EXCLUDED.threshold_amount,
           updated_at = NOW();`,
         [
-          id, userId, name, category, contactName, email, phone, notes, status, color,
+          id, userId, clientIdVal, name, category, contactName, email, phone, notes, status, color,
           defaultBusinessLineId, flowType, schemeType, percentageRate, fixedAmount, thresholdAmount,
         ]
       );
@@ -246,7 +257,7 @@ export default async function handler(req, res) {
         success: true,
         message: 'Partner guardado',
         data: {
-          id, name, category: category || undefined, contactName: contactName || undefined,
+          id, clientId: clientIdVal || undefined, name, category: category || undefined, contactName: contactName || undefined,
           email: email || undefined, phone: phone || undefined, notes: notes || undefined,
           status, color, defaultBusinessLineId: defaultBusinessLineId || undefined,
           flowType, schemeType,
@@ -279,6 +290,7 @@ export default async function handler(req, res) {
       const validSchemes = ['PERCENTAGE', 'FIXED', 'MIXED_ALWAYS', 'MIXED_THRESHOLD'];
 
       const updated = {
+        clientId: body.clientId !== undefined ? (body.clientId || null) : (cur.clientId || null),
         name: body.name !== undefined ? String(body.name).trim() : cur.name,
         category: body.category !== undefined ? body.category : cur.category,
         contactName: body.contactName !== undefined ? body.contactName : cur.contactName,
@@ -297,12 +309,12 @@ export default async function handler(req, res) {
 
       await client.query(
         `UPDATE partners SET
-          name = $1, category = $2, contact_name = $3, email = $4, phone = $5, notes = $6,
-          status = $7, color = $8, default_business_line_id = $9, flow_type = $10, scheme_type = $11,
-          percentage_rate = $12, fixed_amount = $13, threshold_amount = $14, updated_at = NOW()
-         WHERE id = $15 AND user_id = $16`,
+          client_id = $1, name = $2, category = $3, contact_name = $4, email = $5, phone = $6, notes = $7,
+          status = $8, color = $9, default_business_line_id = $10, flow_type = $11, scheme_type = $12,
+          percentage_rate = $13, fixed_amount = $14, threshold_amount = $15, updated_at = NOW()
+         WHERE id = $16 AND user_id = $17`,
         [
-          updated.name, updated.category || null, updated.contactName || null, updated.email || null,
+          updated.clientId, updated.name, updated.category || null, updated.contactName || null, updated.email || null,
           updated.phone || null, updated.notes || null, updated.status, updated.color,
           updated.defaultBusinessLineId || null, updated.flowType, updated.schemeType,
           updated.percentageRate, updated.fixedAmount, updated.thresholdAmount,

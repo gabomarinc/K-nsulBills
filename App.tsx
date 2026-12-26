@@ -1350,6 +1350,12 @@ const AppContent: React.FC = () => {
           stripeSecretKey={currentUser.paymentIntegration?.stripeSecretKey}
           onUpdateStatus={handleUpdateStatus}
           onSaveBatch={handleSaveInvoiceBatch}
+          salesChannelsEnabled={!!currentUser.businessModules?.salesChannelsEnabled}
+          partners={partners}
+          businessLines={businessLines}
+          onSavePartner={handleSavePartner}
+          onDeletePartner={handleDeletePartner}
+          onNavigatePartners={() => handleNavigate(AppView.PARTNERS)}
         />
       )}
 
