@@ -8,11 +8,12 @@ import {
   CheckCircle2, XCircle, Layout, Palette, Crown, UploadCloud,
   ExternalLink, ShieldCheck, AlertCircle, MessageSquare, Database, Share2, Printer, 
   Smartphone, Wallet, Lock, AlertTriangle, Scale, Calculator, Sparkles, Coins,
-  Bell, Activity, Clock, Copy, RefreshCw
+  Bell, Activity, Clock, Copy, RefreshCw, Layers, Handshake, BarChart3, ShoppingBag
 } from 'lucide-react';
-import { updateUserProfileInDb, updateUserPassword } from '../services/neon';
+import { updateUserProfileInDb, updateUserPassword, initializeSalesChannelsDb } from '../services/neon';
 import { UserProfile, BrandingConfig, FiscalConfig, PaymentIntegration } from '../types';
 import { testAiConnection } from '../services/geminiService';
+import { useAlert } from './AlertSystem';
 
 interface UserProfileSettingsProps {
   currentUser: UserProfile;
@@ -39,8 +40,70 @@ const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ currentUser, 
   const [isRedirectingToPortal, setIsRedirectingToPortal] = useState(false);
 
   // Tab State
-  const [activeTab, setActiveTab] = useState<'profile' | 'api'>('profile');
+  const [activeTab, setActiveTab] = useState<'profile' | 'modules' | 'api'>('profile');
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const alertSystem = useAlert();
+
+  const isSalesChannelsEnabled = !!profile.businessModules?.salesChannelsEnabled;
+  const savedSalesChannelsEnabled = !!currentUser.businessModules?.salesChannelsEnabled;
+  const hasUnsavedModuleChange = isSalesChannelsEnabled !== savedSalesChannelsEnabled;
+
+  const handleToggleSalesChannels = async () => {
+    if (!isSalesChannelsEnabled) {
+      const confirmed = await alertSystem.confirm({
+        title: '¿Activar Líneas de Negocio y Partners?',
+        message:
+          'Al activar este módulo y guardar los cambios:\n\n' +
+          '• Se inicializarán nuevas tablas en la base de datos (Líneas de Negocio y Partners) y se habilitará la clasificación en tu Catálogo.\n' +
+          '• Se agregarán nuevos elementos en la interfaz: panel de distribución en Inicio, submenú Partners en Clientes, Líneas de Negocio en Catálogo y la pestaña Ventas en Reportes.\n\n' +
+          'Podrás desactivarlo cuando quieras sin perder tus datos. Recuerda pulsar "Guardar Cambios" para aplicarlo.',
+        confirmText: 'Sí, Activar Módulo',
+        cancelText: 'Cancelar',
+        type: 'info',
+      });
+
+      if (!confirmed) return;
+
+      setProfile(prev => ({
+        ...prev,
+        businessModules: {
+          ...prev.businessModules,
+          salesChannelsEnabled: true,
+          salesChannelsActivatedAt: prev.businessModules?.salesChannelsActivatedAt || new Date().toISOString(),
+        },
+      }));
+      alertSystem.addToast(
+        'info',
+        'Pendiente de guardar',
+        'Pulsa "Guardar Cambios" para inicializar la base de datos y activar el módulo.'
+      );
+    } else {
+      const confirmed = await alertSystem.confirm({
+        title: '¿Desactivar Líneas de Negocio y Partners?',
+        message:
+          'Al desactivar este módulo y guardar los cambios, se ocultarán las secciones de Partners, Líneas de Negocio y la pestaña de Ventas para mantener una interfaz más simple.\n\n' +
+          'Tus datos guardados en la base de datos no se eliminarán y volverán a aparecer si lo activas nuevamente.',
+        confirmText: 'Sí, Desactivar',
+        cancelText: 'Cancelar',
+        type: 'danger',
+      });
+
+      if (!confirmed) return;
+
+      setProfile(prev => ({
+        ...prev,
+        businessModules: {
+          ...prev.businessModules,
+          salesChannelsEnabled: false,
+        },
+      }));
+      alertSystem.addToast(
+        'info',
+        'Pendiente de guardar',
+        'Pulsa "Guardar Cambios" para desactivar el módulo.'
+      );
+    }
+  };
 
   const handleCopy = (text: string, field: string) => {
     navigator.clipboard.writeText(text);
@@ -211,6 +274,13 @@ const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ currentUser, 
     setIsSaving(true);
     setSaveStatus('IDLE');
     try {
+      // If the user is activating the Sales Channels module, initialize its DB tables
+      if (profile.businessModules?.salesChannelsEnabled) {
+        const dbRes = await initializeSalesChannelsDb(profile.id);
+        if (!dbRes.success) {
+          console.warn("Sales Channels DB init warning:", dbRes.error);
+        }
+      }
       await onUpdate(profile);
       setSaveStatus('SUCCESS');
       setTimeout(() => setSaveStatus('IDLE'), 3000);
@@ -390,18 +460,35 @@ const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ currentUser, 
       </div>
 
       {/* MODERN TAB SWITCHER */}
-      <div className="flex gap-6 border-b border-slate-100 pb-1">
+      <div className="flex gap-6 border-b border-slate-100 pb-1 overflow-x-auto">
         <button
           onClick={() => setActiveTab('profile')}
-          className={`pb-4 font-bold text-sm transition-all border-b-2 px-1 relative ${
+          className={`pb-4 font-bold text-sm transition-all border-b-2 px-1 relative whitespace-nowrap ${
             activeTab === 'profile' ? 'border-[#27bea5] text-[#1c2938]' : 'border-transparent text-slate-400 hover:text-slate-600'
           }`}
         >
           General
         </button>
         <button
+          onClick={() => setActiveTab('modules')}
+          className={`pb-4 font-bold text-sm transition-all border-b-2 px-1 relative whitespace-nowrap flex items-center gap-2 ${
+            activeTab === 'modules' ? 'border-[#27bea5] text-[#1c2938]' : 'border-transparent text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+          Módulos del Negocio
+          {isSalesChannelsEnabled && (
+            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#27bea5]/15 text-[#27bea5]">
+              1 activo
+            </span>
+          )}
+          {hasUnsavedModuleChange && (
+            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" title="Cambios sin guardar" />
+          )}
+        </button>
+        <button
           onClick={() => setActiveTab('api')}
-          className={`pb-4 font-bold text-sm transition-all border-b-2 px-1 relative ${
+          className={`pb-4 font-bold text-sm transition-all border-b-2 px-1 relative whitespace-nowrap ${
             activeTab === 'api' ? 'border-[#27bea5] text-[#1c2938]' : 'border-transparent text-slate-400 hover:text-slate-600'
           }`}
         >
@@ -413,7 +500,126 @@ const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ currentUser, 
         </button>
       </div>
 
-      {activeTab === 'profile' ? (
+      {activeTab === 'modules' ? (
+        <div className="space-y-6 animate-in fade-in">
+          {hasUnsavedModuleChange && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-bold text-amber-900">
+                    Tienes cambios pendientes en tus módulos
+                  </p>
+                  <p className="text-xs text-amber-700 mt-0.5">
+                    Pulsa <strong>Guardar Cambios</strong> para {isSalesChannelsEnabled ? 'inicializar la base de datos y activar' : 'desactivar'} este módulo en tu espacio de trabajo.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={saveChanges}
+                disabled={isSaving}
+                className="px-5 py-2.5 rounded-xl bg-[#1c2938] text-white text-xs font-bold hover:bg-[#27bea5] transition-colors flex items-center gap-2 flex-shrink-0"
+              >
+                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                Guardar ahora
+              </button>
+            </div>
+          )}
+
+          <div className="bg-white rounded-[2rem] border border-slate-100 shadow-sm p-6 md:p-8 space-y-6">
+            <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
+              <div className="flex items-start gap-4">
+                <div className={`w-14 h-14 rounded-2xl flex items-center justify-center flex-shrink-0 transition-colors ${isSalesChannelsEnabled ? 'bg-[#27bea5]/15 text-[#27bea5]' : 'bg-slate-100 text-slate-400'}`}>
+                  <Handshake className="w-7 h-7" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2 className="text-xl font-bold text-[#1c2938]">Líneas de Negocio y Partners</h2>
+                    <span className={`px-3 py-1 rounded-full text-xs font-bold ${isSalesChannelsEnabled ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500'}`}>
+                      {isSalesChannelsEnabled ? 'Activado' : 'Desactivado'}
+                    </span>
+                  </div>
+                  <p className="text-sm text-slate-500 mt-1.5 max-w-2xl leading-relaxed">
+                    Ideal para negocios con varias líneas de servicios/productos o alianzas comerciales (revendedores, agencias, socios tecnológicos). Permite configurar acuerdos fijos, porcentuales o mixtos por partner y medir qué canal te representa más ingresos.
+                  </p>
+                </div>
+              </div>
+
+              {/* CLEAR ON/OFF SWITCH */}
+              <div className="flex items-center gap-3 self-end md:self-start flex-shrink-0 bg-slate-50 px-4 py-3 rounded-2xl border border-slate-100">
+                <span className={`text-xs font-bold ${!isSalesChannelsEnabled ? 'text-[#1c2938]' : 'text-slate-400'}`}>
+                  Apagado
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isSalesChannelsEnabled}
+                  onClick={handleToggleSalesChannels}
+                  className={`relative inline-flex h-8 w-14 items-center rounded-full transition-colors duration-300 focus:outline-none ${
+                    isSalesChannelsEnabled ? 'bg-[#27bea5]' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-md transition-transform duration-300 ${
+                      isSalesChannelsEnabled ? 'translate-x-7' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+                <span className={`text-xs font-bold ${isSalesChannelsEnabled ? 'text-[#27bea5]' : 'text-slate-400'}`}>
+                  Encendido
+                </span>
+              </div>
+            </div>
+
+            {/* WHAT THIS MODULE ADDS */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-4 border-t border-slate-100">
+              <div className="p-4 rounded-2xl bg-slate-50/70 border border-slate-100 space-y-1.5">
+                <div className="flex items-center gap-2 text-[#1c2938] font-bold text-xs">
+                  <BarChart3 className="w-4 h-4 text-[#27bea5]" />
+                  Panel en Inicio
+                </div>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Resumen visual de cómo se reparte tu ingreso por línea de negocio y por partner.
+                </p>
+              </div>
+              <div className="p-4 rounded-2xl bg-slate-50/70 border border-slate-100 space-y-1.5">
+                <div className="flex items-center gap-2 text-[#1c2938] font-bold text-xs">
+                  <Handshake className="w-4 h-4 text-blue-500" />
+                  Submenú Partners
+                </div>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Dentro de Clientes, gestiona partners con acuerdos fijos, % o mixtos por umbral.
+                </p>
+              </div>
+              <div className="p-4 rounded-2xl bg-slate-50/70 border border-slate-100 space-y-1.5">
+                <div className="flex items-center gap-2 text-[#1c2938] font-bold text-xs">
+                  <ShoppingBag className="w-4 h-4 text-purple-500" />
+                  Líneas en Catálogo
+                </div>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Organiza tus servicios y productos agrupados dentro de cada línea de negocio.
+                </p>
+              </div>
+              <div className="p-4 rounded-2xl bg-slate-50/70 border border-slate-100 space-y-1.5">
+                <div className="flex items-center gap-2 text-[#1c2938] font-bold text-xs">
+                  <TrendingUp className="w-4 h-4 text-amber-500" />
+                  Pestaña Ventas
+                </div>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Nueva pestaña en Reportes enfocada 100% en ventas, líneas y rendimiento de partners.
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 rounded-2xl p-4 flex items-start gap-3 border border-slate-100">
+              <Database className="w-4 h-4 text-slate-400 flex-shrink-0 mt-0.5" />
+              <p className="text-xs text-slate-500 leading-relaxed">
+                <strong>Base de datos:</strong> Al activar y guardar este módulo se habilitarán automáticamente las tablas <code className="text-[#1c2938] bg-white px-1.5 py-0.5 rounded border border-slate-200">business_lines</code> y <code className="text-[#1c2938] bg-white px-1.5 py-0.5 rounded border border-slate-200">partners</code> en tu cuenta. Si tu negocio no trabaja con partners ni múltiples líneas, mantenlo apagado para disfrutar de una interfaz más limpia.
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : activeTab === 'profile' ? (
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
 
         {/* COLUMN 1: PUBLIC IMAGE & FINANCE */}

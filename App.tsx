@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { AppView, Invoice, UserProfile, CatalogItem, InvoiceStatus, TimelineEvent, DbClient, AccountantTask, ProfileType, BreadcrumbItem } from './types';
+import { AppView, Invoice, UserProfile, CatalogItem, InvoiceStatus, TimelineEvent, DbClient, AccountantTask, ProfileType, BreadcrumbItem, BusinessLine, Partner } from './types';
 import { 
   ChevronRight, Home, Users, FileText, Settings, 
   BarChart3, BookOpen, Wallet, Target, Calculator, Calendar as CalendarIcon 
@@ -12,6 +12,7 @@ import InvoiceWizard from './components/InvoiceWizard';
 import DocumentList from './components/DocumentList';
 import InvoiceDetail from './components/InvoiceDetail';
 import ClientList from './components/ClientList';
+import PartnersDashboard from './components/PartnersDashboard';
 import ClientDetail from './components/ClientDetail';
 import ReportsDashboard from './components/ReportsDashboard';
 import UserProfileSettings from './components/UserProfileSettings';
@@ -40,7 +41,13 @@ import {
   deleteClientsBulkFromDb,
   fetchCatalogItemsFromDb,
   saveCatalogItemToDb,
-  deleteCatalogItemFromDb
+  deleteCatalogItemFromDb,
+  fetchBusinessLinesFromDb,
+  saveBusinessLineToDb,
+  deleteBusinessLineFromDb,
+  fetchPartnersFromDb,
+  savePartnerToDb,
+  deletePartnerFromDb
 } from './services/neon';
 import { processInvoicesFollowUp } from './services/followUpService';
 import { performAutomatedStripeSync } from './services/stripeSyncService';
@@ -53,6 +60,7 @@ const viewToPath: Record<string, string> = {
   [AppView.WIZARD]: '/new-document',
   [AppView.INVOICES]: '/documents',
   [AppView.CLIENTS]: '/clients',
+  [AppView.PARTNERS]: '/partners',
   [AppView.SETTINGS]: '/settings',
   [AppView.REPORTS]: '/reports',
   [AppView.CATALOG]: '/catalog',
@@ -82,7 +90,10 @@ const AppContent: React.FC = () => {
   const [clientFilter, setClientFilter] = useState<string>('ALL');
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [dbClients, setDbClients] = useState<DbClient[]>([]);
-  const [catalogItems, setCatalogItems] = useState<CatalogItem[]>([]); 
+  const [catalogItems, setCatalogItems] = useState<CatalogItem[]>([]);
+  const [businessLines, setBusinessLines] = useState<BusinessLine[]>([]);
+  const [partners, setPartners] = useState<Partner[]>([]);
+  const [reportsInitialTab, setReportsInitialTab] = useState<'OVERVIEW' | 'SALES' | 'DOCUMENTS' | 'CLIENTS' | 'FISCAL'>('OVERVIEW');
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [selectedClientName, setSelectedClientName] = useState<string | null>(null);
   const [documentToEdit, setDocumentToEdit] = useState<Invoice | null>(null);
@@ -251,6 +262,9 @@ const AppContent: React.FC = () => {
     if (activeView === AppView.CLIENT_DETAIL) {
       items.push({ label: 'Directorio', view: AppView.CLIENTS, icon: <Users className="w-3 h-3" /> });
       items.push({ label: selectedClientName || 'Detalle', view: AppView.CLIENT_DETAIL });
+    } else if (activeView === AppView.PARTNERS) {
+      items.push({ label: 'Clientes', view: AppView.CLIENTS, icon: <Users className="w-3 h-3" /> });
+      items.push({ label: 'Partners', view: AppView.PARTNERS });
     } else if (activeView === AppView.INVOICE_DETAIL) {
       items.push({ label: 'Documentos', view: AppView.INVOICES, icon: <FileText className="w-3 h-3" /> });
       items.push({ label: selectedInvoice ? `${selectedInvoice.type === 'Quote' ? 'Cotización' : 'Factura'} #${selectedInvoice.id}` : 'Detalle', view: AppView.INVOICE_DETAIL });
@@ -395,6 +409,16 @@ const AppContent: React.FC = () => {
             }
             return prev;
           });
+        }
+
+        // Fetch Optional Sales Channels Data (Business Lines & Partners) if enabled
+        if (currentUser.businessModules?.salesChannelsEnabled) {
+          const [linesData, partnersData] = await Promise.all([
+            fetchBusinessLinesFromDb(currentUser.id),
+            fetchPartnersFromDb(currentUser.id)
+          ]);
+          setBusinessLines(linesData);
+          setPartners(partnersData);
         }
 
         // --- AUTOMATED STRIPE SYNC (NEW) ---
@@ -1019,7 +1043,64 @@ const AppContent: React.FC = () => {
     localStorage.setItem('konsul_user_data', JSON.stringify(finalProfile));
     await updateUserProfileInDb(finalProfile);
 
+    if (finalProfile.businessModules?.salesChannelsEnabled) {
+      const [linesData, partnersData] = await Promise.all([
+        fetchBusinessLinesFromDb(finalProfile.id),
+        fetchPartnersFromDb(finalProfile.id)
+      ]);
+      setBusinessLines(linesData);
+      setPartners(partnersData);
+    }
+
     alert.addToast('success', 'Perfil Actualizado', 'Tus cambios se han guardado.');
+  };
+
+  // --- OPTIONAL MODULE: BUSINESS LINES & PARTNERS HANDLERS ---
+  const handleSaveBusinessLine = async (line: BusinessLine) => {
+    if (!currentUser) return;
+    const res = await saveBusinessLineToDb(line, currentUser.id);
+    if (res.success) {
+      setBusinessLines(prev => {
+        const exists = prev.some(l => l.id === line.id);
+        return exists ? prev.map(l => l.id === line.id ? line : l) : [...prev, line];
+      });
+      alert.addToast('success', 'Línea Guardada', `"${line.name}" actualizada correctamente.`);
+    } else {
+      alert.addToast('error', 'Error', res.error || 'No se pudo guardar la línea de negocio.');
+    }
+  };
+
+  const handleDeleteBusinessLine = async (lineId: string) => {
+    if (!currentUser) return;
+    const ok = await deleteBusinessLineFromDb(lineId, currentUser.id);
+    if (ok) {
+      setBusinessLines(prev => prev.filter(l => l.id !== lineId));
+      setCatalogItems(prev => prev.map(item => item.businessLineId === lineId ? { ...item, businessLineId: undefined } : item));
+      alert.addToast('info', 'Línea Eliminada', 'La línea de negocio fue eliminada.');
+    }
+  };
+
+  const handleSavePartner = async (partner: Partner) => {
+    if (!currentUser) return;
+    const res = await savePartnerToDb(partner, currentUser.id);
+    if (res.success) {
+      setPartners(prev => {
+        const exists = prev.some(p => p.id === partner.id);
+        return exists ? prev.map(p => p.id === partner.id ? partner : p) : [partner, ...prev];
+      });
+      alert.addToast('success', 'Partner Guardado', `"${partner.name}" actualizado correctamente.`);
+    } else {
+      alert.addToast('error', 'Error', res.error || 'No se pudo guardar el partner.');
+    }
+  };
+
+  const handleDeletePartner = async (partnerId: string) => {
+    if (!currentUser) return;
+    const ok = await deletePartnerFromDb(partnerId, currentUser.id);
+    if (ok) {
+      setPartners(prev => prev.filter(p => p.id !== partnerId));
+      alert.addToast('info', 'Partner Eliminado', 'El partner fue eliminado.');
+    }
   };
 
   // --- CATALOG HANDLERS ---
@@ -1098,6 +1179,13 @@ const AppContent: React.FC = () => {
           onSelectInvoice={(inv) => { setSelectedInvoice(inv); handleNavigate(AppView.INVOICE_DETAIL); }}
           onNavigate={handleNavigate}
           currentUser={currentUser!}
+          businessLines={businessLines}
+          partners={partners}
+          catalogItems={catalogItems}
+          onOpenSalesReport={() => {
+            setReportsInitialTab('SALES');
+            handleNavigate(AppView.REPORTS);
+          }}
         />
       )}
 
@@ -1117,6 +1205,9 @@ const AppContent: React.FC = () => {
           dbClients={dbClients}
           invoices={invoices}
           catalogItems={catalogItems} // Pass the fresh catalog state
+          salesChannelsEnabled={!!currentUser.businessModules?.salesChannelsEnabled}
+          businessLines={businessLines}
+          partners={partners}
         />
       )}
 
@@ -1174,6 +1265,8 @@ const AppContent: React.FC = () => {
           onDeleteClientsBulk={handleDeleteClientsBulk}
           onDeleteClient={handleDeleteClient}
           onToggleVip={handleToggleVip}
+          salesChannelsEnabled={!!currentUser.businessModules?.salesChannelsEnabled}
+          onNavigatePartners={() => handleNavigate(AppView.PARTNERS)}
           onRefresh={async () => {
             if (currentUser) {
               const [clients, docs] = await Promise.all([
@@ -1184,6 +1277,19 @@ const AppContent: React.FC = () => {
               if (docs) setInvoices(docs);
             }
           }}
+        />
+      )}
+
+      {activeView === AppView.PARTNERS && currentUser.businessModules?.salesChannelsEnabled && (
+        <PartnersDashboard
+          partners={partners}
+          businessLines={businessLines}
+          invoices={invoices}
+          catalogItems={catalogItems}
+          currencySymbol={currentUser.defaultCurrency === 'EUR' ? '€' : '$'}
+          onSavePartner={handleSavePartner}
+          onDeletePartner={handleDeletePartner}
+          onNavigate={handleNavigate}
         />
       )}
 
@@ -1276,6 +1382,10 @@ const AppContent: React.FC = () => {
           onDeleteItem={handleDeleteCatalogItem}
           referenceHourlyRate={currentUser.hourlyRateConfig?.calculatedRate}
           currentUser={currentUser}
+          salesChannelsEnabled={!!currentUser.businessModules?.salesChannelsEnabled}
+          businessLines={businessLines}
+          onSaveBusinessLine={handleSaveBusinessLine}
+          onDeleteBusinessLine={handleDeleteBusinessLine}
         />
       )}
 
@@ -1285,6 +1395,11 @@ const AppContent: React.FC = () => {
           currencySymbol={currentUser.defaultCurrency === 'EUR' ? '€' : '$'}
           apiKey={currentUser.apiKeys}
           currentUser={currentUser}
+          salesChannelsEnabled={!!currentUser.businessModules?.salesChannelsEnabled}
+          businessLines={businessLines}
+          partners={partners}
+          catalogItems={catalogItems}
+          initialTab={reportsInitialTab}
         />
       )}
 

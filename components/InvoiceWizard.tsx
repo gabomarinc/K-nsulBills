@@ -4,13 +4,14 @@ import {
   Mic, Send, Sparkles, Check, ArrowLeft, Edit2, Loader2,
   FileText, FileBadge, Calendar, User, Search, Plus, Trash2,
   ShoppingBag, Calculator, ChevronDown, Building2, Eye, Wallet,
-  Coins, Lock, AlertTriangle, Settings, Save, Archive, Percent, DollarSign, BrainCircuit, Scissors, X
+  Coins, Lock, AlertTriangle, Settings, Save, Archive, Percent, DollarSign, BrainCircuit, Scissors, X, Layers, Handshake
 } from 'lucide-react';
 import { 
   Invoice, ParsedInvoiceData, UserProfile, InvoiceItem, InvoiceStatus, CatalogItem,
-  RecurrenceFrequency, InvoiceRecurrence, PaymentRecord
+  RecurrenceFrequency, InvoiceRecurrence, PaymentRecord, BusinessLine, Partner
 } from '../types';
 import { parseInvoiceRequest, getDiscountRecommendation, AI_ERROR_BLOCKED } from '../services/geminiService';
+import { calculateInvoicePartnerImpact, formatPartnerDealSummary } from '../services/salesChannelsService';
 
 interface InvoiceWizardProps {
   currentUser: UserProfile;
@@ -24,6 +25,9 @@ interface InvoiceWizardProps {
   dbClients?: any[];
   invoices: Invoice[];
   catalogItems?: CatalogItem[];
+  salesChannelsEnabled?: boolean;
+  businessLines?: BusinessLine[];
+  partners?: Partner[];
 }
 
 type Step = 'TYPE_SELECT' | 'AI_INPUT' | 'SMART_EDITOR' | 'SUCCESS';
@@ -39,10 +43,16 @@ const InvoiceWizard: React.FC<InvoiceWizardProps> = ({
   initialData,
   dbClients = [],
   invoices = [],
-  catalogItems
+  catalogItems,
+  salesChannelsEnabled = false,
+  businessLines = [],
+  partners = []
 }) => {
   const isTemplateMode = initialData && !initialData.id;
   const isEditMode = initialData && !!initialData.id;
+
+  const [selectedBusinessLineId, setSelectedBusinessLineId] = useState<string>(initialData?.businessLineId || '');
+  const [selectedPartnerId, setSelectedPartnerId] = useState<string>(initialData?.partnerId || '');
 
   // Prioritize passed items, fallback to user profile legacy array
   const availableServices = catalogItems || currentUser.defaultServices || [];
@@ -354,6 +364,9 @@ const InvoiceWizard: React.FC<InvoiceWizardProps> = ({
        }
     }
 
+    const selectedLineObj = businessLines.find(l => l.id === selectedBusinessLineId);
+    const selectedPartnerObj = partners.find(p => p.id === selectedPartnerId);
+
     const finalInvoice: Invoice = {
       id: newId,
       clientName: draft.clientName,
@@ -377,7 +390,11 @@ const InvoiceWizard: React.FC<InvoiceWizardProps> = ({
         frequency: recurrenceFreq,
         totalCycles: Math.max(1, totalCycles)
       } : undefined,
-      payViaGateway
+      payViaGateway,
+      businessLineId: salesChannelsEnabled && selectedBusinessLineId ? selectedBusinessLineId : undefined,
+      businessLineName: salesChannelsEnabled && selectedLineObj ? selectedLineObj.name : undefined,
+      partnerId: salesChannelsEnabled && selectedPartnerId ? selectedPartnerId : undefined,
+      partnerName: salesChannelsEnabled && selectedPartnerObj ? selectedPartnerObj.name : undefined,
     };
 
     setGeneratedId(newId);
@@ -407,9 +424,14 @@ const InvoiceWizard: React.FC<InvoiceWizardProps> = ({
         details: catalogItem?.description || '', // Pull description from catalog
         quantity: 1,
         price: catalogItem?.price || 0,
-        tax: applyTax ? 7 : 0
+        tax: applyTax ? 7 : 0,
+        catalogItemId: catalogItem?.id,
+        businessLineId: catalogItem?.businessLineId
       }]
     }));
+    if (salesChannelsEnabled && catalogItem?.businessLineId && !selectedBusinessLineId) {
+      setSelectedBusinessLineId(catalogItem.businessLineId);
+    }
     setShowCatalog(false);
   };
 
@@ -682,6 +704,77 @@ const InvoiceWizard: React.FC<InvoiceWizardProps> = ({
                 <label className="block text-xs font-bold text-slate-500 mb-1">Notas / Comentarios</label>
                 <textarea value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} placeholder="Notas visibles en la factura..." className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50 outline-none text-sm h-20 resize-none" />
               </div>
+
+              {salesChannelsEnabled && (businessLines.length > 0 || partners.length > 0) && (
+                <div className="mt-5 pt-5 border-t border-slate-100 space-y-3">
+                  <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-[#27bea5]" /> Canal de Venta (Opcional)
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-1">Línea de Negocio</label>
+                      <select
+                        value={selectedBusinessLineId}
+                        onChange={(e) => setSelectedBusinessLineId(e.target.value)}
+                        className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 outline-none text-sm"
+                      >
+                        <option value="">Sin línea asignada</option>
+                        {businessLines.map((line) => (
+                          <option key={line.id} value={line.id}>{line.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 mb-1 flex items-center gap-1">
+                        <Handshake className="w-3.5 h-3.5 text-blue-500" /> Partner / Revendedor
+                      </label>
+                      <select
+                        value={selectedPartnerId}
+                        onChange={(e) => {
+                          const pId = e.target.value;
+                          setSelectedPartnerId(pId);
+                          const pObj = partners.find(p => p.id === pId);
+                          if (pObj?.defaultBusinessLineId && !selectedBusinessLineId) {
+                            setSelectedBusinessLineId(pObj.defaultBusinessLineId);
+                          }
+                        }}
+                        className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 outline-none text-sm"
+                      >
+                        <option value="">Venta Directa (Sin Partner)</option>
+                        {partners.filter(p => p.status === 'ACTIVE').map((partner) => (
+                          <option key={partner.id} value={partner.id}>{partner.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  {selectedPartnerId && (() => {
+                    const pObj = partners.find(p => p.id === selectedPartnerId);
+                    if (!pObj) return null;
+                    const sym = draft.currency === 'EUR' ? '€' : '$';
+                    const preview = calculateInvoicePartnerImpact(
+                      { total: totals.total } as Invoice,
+                      pObj
+                    );
+                    return (
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-500">
+                          Acuerdo: <strong className="text-[#1c2938]">{formatPartnerDealSummary(pObj, sym)}</strong>
+                        </span>
+                        <div className="flex items-center gap-3">
+                          {pObj.flowType === 'OUTGOING' && (
+                            <span className="text-amber-600 font-bold">
+                              Comisión Partner: {sym}{preview.partnerPayout.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          )}
+                          <span className="text-[#27bea5] font-bold">
+                            Neto Negocio: {sym}{preview.netRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
 
               {isEditMode && (
                 <div className="mt-4">

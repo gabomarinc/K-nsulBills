@@ -4,7 +4,7 @@ import {
   Search, Users, Wallet, Activity, LayoutList, LayoutGrid,
   Plus, Crown, Sparkles, TrendingUp, Target,
   Trophy, Percent, ArrowUpRight, BarChart3, Star, Lock, UserPlus, Clock,
-  Calendar, Filter, Tag, X, ChevronDown, Trash2, CheckSquare, Square
+  Calendar, Filter, Tag, X, ChevronDown, Trash2, CheckSquare, Square, Handshake
 } from 'lucide-react';
 import { Invoice, UserProfile, DbClient } from '../types';
 
@@ -24,6 +24,8 @@ interface ClientListProps {
   onRefresh?: () => void;
   currentFilter?: string;
   onFilterChange?: (filter: string) => void;
+  salesChannelsEnabled?: boolean;
+  onNavigatePartners?: () => void;
 }
 
 interface AggregatedClient {
@@ -70,7 +72,9 @@ const ClientList: React.FC<ClientListProps> = ({
   currentUser, 
   onRefresh, 
   currentFilter = 'ALL', 
-  onFilterChange 
+  onFilterChange,
+  salesChannelsEnabled = false,
+  onNavigatePartners
 }) => {
   const [viewMode, setViewMode] = useState<'LIST' | 'GALLERY'>('GALLERY');
   const [selectedClientNames, setSelectedClientNames] = useState<string[]>([]);
@@ -501,9 +505,26 @@ const ClientList: React.FC<ClientListProps> = ({
 
       {/* HEADER */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-        <div>
-          <h1 className="text-3xl font-bold text-[#1c2938] tracking-tight">Directorio de Clientes</h1>
-          <p className="text-slate-500 mt-1 text-lg font-light">Tus relaciones comerciales, organizadas.</p>
+        <div className="space-y-3">
+          {salesChannelsEnabled && onNavigatePartners && (
+            <div className="inline-flex bg-slate-100 p-1 rounded-xl">
+              <button
+                className="px-4 py-1.5 rounded-lg text-xs font-bold bg-white text-[#1c2938] shadow-sm flex items-center gap-1.5"
+              >
+                <Users className="w-3.5 h-3.5 text-[#27bea5]" /> Clientes
+              </button>
+              <button
+                onClick={onNavigatePartners}
+                className="px-4 py-1.5 rounded-lg text-xs font-bold text-slate-500 hover:text-[#1c2938] transition-colors flex items-center gap-1.5"
+              >
+                <Handshake className="w-3.5 h-3.5" /> Partners
+              </button>
+            </div>
+          )}
+          <div>
+            <h1 className="text-3xl font-bold text-[#1c2938] tracking-tight">Directorio de Clientes</h1>
+            <p className="text-slate-500 mt-1 text-lg font-light">Tus relaciones comerciales, organizadas.</p>
+          </div>
         </div>
 
         <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-end">

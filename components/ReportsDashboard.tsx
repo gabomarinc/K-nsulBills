@@ -12,7 +12,8 @@ import {
   LayoutDashboard, FileBarChart, Users, Filter, Calendar, Download, Mail, Smartphone, CheckCircle2, Check, LayoutGrid,
   Clock, AlertTriangle, Trophy, FileText, Lock, ArrowRight, Table, Scale, Landmark, Calculator, PiggyBank, Briefcase, ShieldCheck, AlertCircle, FileWarning, XCircle, RefreshCw, ChevronDown, ChevronRight, Package, Tag
 } from 'lucide-react';
-import { Invoice, FinancialAnalysisResult, DeepDiveReport, UserProfile } from '../types';
+import { Invoice, FinancialAnalysisResult, DeepDiveReport, UserProfile, BusinessLine, Partner, CatalogItem } from '../types';
+import SalesReportTab from './SalesReportTab';
 import { generateFinancialAnalysis, generateDeepDiveReport, AI_ERROR_BLOCKED, generateTaxAdvisory } from '../services/geminiService';
 import { sendEmail } from '../services/resendService';
 import { calculatePanamaISR, TaxCalculationResult } from '../services/taxCalculator';
@@ -104,14 +105,31 @@ interface ReportsDashboardProps {
   currencySymbol: string;
   apiKey?: { gemini?: string; openai?: string };
   currentUser?: UserProfile;
+  salesChannelsEnabled?: boolean;
+  businessLines?: BusinessLine[];
+  partners?: Partner[];
+  catalogItems?: CatalogItem[];
+  initialTab?: ReportTab;
 }
 
 type TimeRange = 'THIS_MONTH' | 'LAST_QUARTER' | 'THIS_YEAR' | 'CUSTOM';
-type ReportTab = 'OVERVIEW' | 'DOCUMENTS' | 'CLIENTS' | 'FISCAL';
+type ReportTab = 'OVERVIEW' | 'SALES' | 'DOCUMENTS' | 'CLIENTS' | 'FISCAL';
 
-const ReportsDashboard = ({ invoices, currencySymbol, apiKey, currentUser }: ReportsDashboardProps) => {
+const ReportsDashboard = ({
+  invoices,
+  currencySymbol,
+  apiKey,
+  currentUser,
+  salesChannelsEnabled = false,
+  businessLines = [],
+  partners = [],
+  catalogItems = [],
+  initialTab
+}: ReportsDashboardProps) => {
   // Navigation State
-  const [activeTab, setActiveTab] = useState<ReportTab>('OVERVIEW');
+  const [activeTab, setActiveTab] = useState<ReportTab>(
+    initialTab && (initialTab !== 'SALES' || salesChannelsEnabled) ? initialTab : 'OVERVIEW'
+  );
   const [showProjection, setShowProjection] = useState(true);
 
   // AI State
@@ -2375,7 +2393,10 @@ const ReportsDashboard = ({ invoices, currencySymbol, apiKey, currentUser }: Rep
       {/* TABS NAVIGATION */}
       <div id="no-print" className="flex justify-center w-full">
         <div className="bg-white p-1.5 rounded-2xl shadow-sm border border-slate-100 flex overflow-x-auto max-w-full custom-scrollbar">
-          {(['OVERVIEW', 'DOCUMENTS', 'CLIENTS', 'FISCAL'] as const).map(tab => (
+          {(salesChannelsEnabled
+            ? (['OVERVIEW', 'SALES', 'DOCUMENTS', 'CLIENTS', 'FISCAL'] as const)
+            : (['OVERVIEW', 'DOCUMENTS', 'CLIENTS', 'FISCAL'] as const)
+          ).map(tab => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
@@ -2385,10 +2406,12 @@ const ReportsDashboard = ({ invoices, currencySymbol, apiKey, currentUser }: Rep
                 }`}
             >
               {tab === 'OVERVIEW' ? <LayoutDashboard className="w-4 h-4" /> :
+                tab === 'SALES' ? <TrendingUp className="w-4 h-4" /> :
                 tab === 'DOCUMENTS' ? <FileBarChart className="w-4 h-4" /> :
                   tab === 'CLIENTS' ? <Users className="w-4 h-4" /> :
                     <Landmark className="w-4 h-4" />}
               {tab === 'OVERVIEW' ? 'Finanzas' :
+                tab === 'SALES' ? 'Ventas' :
                 tab === 'DOCUMENTS' ? 'Operatividad' :
                   tab === 'CLIENTS' ? 'Clientes' :
                     'Reporte Fiscal'}
@@ -2400,6 +2423,15 @@ const ReportsDashboard = ({ invoices, currencySymbol, apiKey, currentUser }: Rep
       {/* WRAPPER FOR TAB CONTENT */}
       <div className="space-y-10 p-4 -m-4">
         {activeTab === 'OVERVIEW' && renderOverview()}
+        {activeTab === 'SALES' && salesChannelsEnabled && (
+          <SalesReportTab
+            invoices={filteredInvoices}
+            businessLines={businessLines}
+            partners={partners}
+            catalogItems={catalogItems}
+            currencySymbol={currencySymbol}
+          />
+        )}
         {activeTab === 'DOCUMENTS' && renderDocumentsView()}
         {activeTab === 'CLIENTS' && renderClientsView()}
         {activeTab === 'FISCAL' && renderFiscalView()}

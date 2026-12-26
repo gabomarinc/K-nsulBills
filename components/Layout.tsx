@@ -14,7 +14,9 @@ import {
   LogOut,
   Sparkles,
   Calculator,
-  Calendar
+  Calendar,
+  Handshake,
+  ChevronDown
 } from 'lucide-react';
 import { AppView, ProfileType, UserProfile, AccountantTask, BreadcrumbItem } from '../types';
 import SupportWidget from './SupportWidget';
@@ -47,6 +49,13 @@ const Layout: React.FC<LayoutProps> = ({
   breadcrumbs
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const salesChannelsEnabled = !!currentProfile.businessModules?.salesChannelsEnabled;
+  const isClientsSectionActive =
+    activeView === AppView.CLIENTS ||
+    activeView === AppView.CLIENT_DETAIL ||
+    activeView === AppView.CLIENT_WIZARD ||
+    activeView === AppView.PARTNERS;
+  const [isClientsSubmenuOpen, setIsClientsSubmenuOpen] = useState(true);
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex">
@@ -108,13 +117,70 @@ const Layout: React.FC<LayoutProps> = ({
             isCollapsed={isCollapsed}
             onClick={() => onNavigate(AppView.INVOICES)}
           />
-          <NavItem
-            icon={<Users size={24} />}
-            label="Clientes"
-            isActive={activeView === AppView.CLIENTS}
-            isCollapsed={isCollapsed}
-            onClick={() => onNavigate(AppView.CLIENTS)}
-          />
+          {salesChannelsEnabled ? (
+            <div className="space-y-1">
+              <button
+                onClick={() => {
+                  if (isCollapsed) {
+                    onNavigate(AppView.CLIENTS);
+                  } else {
+                    setIsClientsSubmenuOpen(prev => !prev);
+                    if (!isClientsSectionActive) onNavigate(AppView.CLIENTS);
+                  }
+                }}
+                className={`w-full flex items-center ${isCollapsed ? 'justify-center' : 'justify-between'} px-4 py-3.5 rounded-2xl transition-all duration-200 group relative ${isClientsSectionActive
+                  ? 'bg-[#27bea5]/10 text-[#27bea5] font-bold'
+                  : 'text-slate-400 hover:text-[#27bea5] hover:bg-[#27bea5]/5'
+                  }`}
+                title={isCollapsed ? 'Clientes y Partners' : undefined}
+              >
+                <div className="flex items-center gap-4">
+                  <div className={`transition-transform duration-200 ${isClientsSectionActive ? 'scale-110' : 'group-hover:scale-110'}`}>
+                    <Users size={24} />
+                  </div>
+                  {!isCollapsed && <span className="whitespace-nowrap">Clientes</span>}
+                </div>
+                {!isCollapsed && (
+                  <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${isClientsSubmenuOpen ? 'rotate-180' : ''}`} />
+                )}
+              </button>
+
+              {!isCollapsed && isClientsSubmenuOpen && (
+                <div className="ml-6 pl-4 border-l-2 border-slate-100 space-y-1 animate-in fade-in slide-in-from-top-1 duration-200">
+                  <button
+                    onClick={() => onNavigate(AppView.CLIENTS)}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold transition-all ${
+                      activeView === AppView.CLIENTS || activeView === AppView.CLIENT_DETAIL
+                        ? 'text-[#27bea5] bg-[#27bea5]/10'
+                        : 'text-slate-400 hover:text-[#1c2938] hover:bg-slate-50'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    Directorio
+                  </button>
+                  <button
+                    onClick={() => onNavigate(AppView.PARTNERS)}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold transition-all ${
+                      activeView === AppView.PARTNERS
+                        ? 'text-[#27bea5] bg-[#27bea5]/10'
+                        : 'text-slate-400 hover:text-[#1c2938] hover:bg-slate-50'
+                    }`}
+                  >
+                    <Handshake className="w-3.5 h-3.5" />
+                    Partners
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <NavItem
+              icon={<Users size={24} />}
+              label="Clientes"
+              isActive={activeView === AppView.CLIENTS}
+              isCollapsed={isCollapsed}
+              onClick={() => onNavigate(AppView.CLIENTS)}
+            />
+          )}
           <NavItem
             icon={<TrendingDown size={24} />}
             label="Gastos"

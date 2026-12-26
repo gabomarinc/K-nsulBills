@@ -25,9 +25,12 @@ import {
    Ban,
    Archive,
    Lightbulb,
-   X
+   X,
+   Layers,
+   Handshake
 } from 'lucide-react';
-import { Invoice, AppView, UserProfile } from '../types';
+import { Invoice, AppView, UserProfile, BusinessLine, Partner, CatalogItem } from '../types';
+import { computeSalesChannelAnalytics } from '../services/salesChannelsService';
 
 interface DashboardProps {
    recentInvoices: Invoice[];
@@ -37,12 +40,47 @@ interface DashboardProps {
    onSelectInvoice: (invoice: Invoice) => void;
    onNavigate?: (view: AppView) => void; // Added for Mobile Nav
    currentUser: UserProfile;
+   businessLines?: BusinessLine[];
+   partners?: Partner[];
+   catalogItems?: CatalogItem[];
+   onOpenSalesReport?: () => void;
 }
 
-const Dashboard: React.FC<DashboardProps> = ({ recentInvoices, isOffline, pendingCount, onNewAction, onSelectInvoice, onNavigate, currentUser }) => {
+const Dashboard: React.FC<DashboardProps> = ({
+   recentInvoices,
+   isOffline,
+   pendingCount,
+   onNewAction,
+   onSelectInvoice,
+   onNavigate,
+   currentUser,
+   businessLines = [],
+   partners = [],
+   catalogItems = [],
+   onOpenSalesReport
+}) => {
    const [activeTab, setActiveTab] = useState<'INVOICES' | 'QUOTES'>('INVOICES');
    const [isCobranzaMode, setIsCobranzaMode] = useState<boolean>(false);
    const [activeBucketId, setActiveBucketId] = useState<string | null>(null);
+   const [channelPeriod, setChannelPeriod] = useState<'MONTH' | 'YEAR' | 'ALL'>('YEAR');
+
+   const salesChannelsEnabled = !!currentUser.businessModules?.salesChannelsEnabled;
+   const currencySymbol = currentUser.defaultCurrency === 'EUR' ? '€' : '$';
+
+   const channelAnalytics = useMemo(() => {
+      if (!salesChannelsEnabled) return null;
+      const now = new Date();
+      const filtered = recentInvoices.filter(inv => {
+         if (channelPeriod === 'ALL') return true;
+         const d = new Date(inv.date);
+         if (Number.isNaN(d.getTime())) return false;
+         if (channelPeriod === 'MONTH') {
+            return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+         }
+         return d.getFullYear() === now.getFullYear();
+      });
+      return computeSalesChannelAnalytics(filtered, businessLines, partners, catalogItems, currencySymbol);
+   }, [salesChannelsEnabled, recentInvoices, channelPeriod, businessLines, partners, catalogItems, currencySymbol]);
 
    const cobranzaStats = useMemo(() => {
       const pendingInvoices = recentInvoices.filter(inv =>
@@ -668,6 +706,185 @@ const Dashboard: React.FC<DashboardProps> = ({ recentInvoices, isOffline, pendin
                   </div>
                </div>
             </div>
+
+            {/* OPTIONAL MODULE: BUSINESS LINES & PARTNERS REVENUE BREAKDOWN */}
+            {salesChannelsEnabled && channelAnalytics && (
+               <div className="space-y-4 animate-in fade-in">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-2">
+                     <div>
+                        <h3 className="text-xl font-bold text-[#1c2938] flex items-center gap-2">
+                           <Layers className="w-5 h-5 text-[#27bea5]" />
+                           Tablero de Ventas: Líneas de Negocio y Partners
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                           Cómo se reparten tus ingresos netos ({currencySymbol}{channelAnalytics.totalNet.toLocaleString(undefined, { maximumFractionDigits: 0 })})
+                        </p>
+                     </div>
+
+                     <div className="flex items-center gap-2">
+                        <div className="flex bg-white p-1 rounded-xl border border-slate-100 shadow-sm">
+                           {([
+                              { id: 'MONTH', label: 'Mes' },
+                              { id: 'YEAR', label: 'Año' },
+                              { id: 'ALL', label: 'Todo' },
+                           ] as const).map(p => (
+                              <button
+                                 key={p.id}
+                                 onClick={() => setChannelPeriod(p.id)}
+                                 className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                                    channelPeriod === p.id ? 'bg-[#1c2938] text-white' : 'text-slate-400 hover:text-[#1c2938]'
+                                 }`}
+                              >
+                                 {p.label}
+                              </button>
+                           ))}
+                        </div>
+                        <button
+                           onClick={() => (onOpenSalesReport ? onOpenSalesReport() : onNavigate && onNavigate(AppView.REPORTS))}
+                           className="text-xs font-bold text-[#27bea5] hover:text-[#1c2938] px-3 py-2 rounded-xl bg-[#27bea5]/10 hover:bg-[#27bea5]/20 transition-colors flex items-center gap-1"
+                        >
+                           Reporte Ventas <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                     </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                     {/* CARD A: BY BUSINESS LINE */}
+                     <div className="bg-white rounded-[2rem] p-6 border border-slate-100 shadow-sm flex flex-col justify-between gap-4">
+                        <div className="flex items-center justify-between">
+                           <h4 className="text-sm font-bold text-[#1c2938] uppercase tracking-wider flex items-center gap-2">
+                              <Layers className="w-4 h-4 text-[#27bea5]" /> Por Línea de Negocio
+                           </h4>
+                           <button
+                              onClick={() => onNavigate && onNavigate(AppView.CATALOG)}
+                              className="text-[11px] font-bold text-slate-400 hover:text-[#27bea5] transition-colors"
+                           >
+                              Gestionar
+                           </button>
+                        </div>
+
+                        {channelAnalytics.byBusinessLine.length > 0 ? (
+                           <div className="space-y-4">
+                              {channelAnalytics.byBusinessLine.slice(0, 5).map(line => {
+                                 const goalPct = channelPeriod === 'MONTH' && line.monthlyGoal && line.monthlyGoal > 0
+                                    ? Math.min(100, Math.round((line.netRevenue / line.monthlyGoal) * 100))
+                                    : null;
+                                 return (
+                                    <div key={line.id} className="space-y-1.5">
+                                       <div className="flex items-center justify-between text-xs">
+                                          <span className="font-bold text-[#1c2938] flex items-center gap-2 truncate">
+                                             <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: line.color }} />
+                                             <span className="truncate">{line.name}</span>
+                                             <span className="text-[10px] font-semibold text-slate-400">({line.invoiceCount})</span>
+                                          </span>
+                                          <div className="flex items-center gap-2 flex-shrink-0">
+                                             <span className="font-black text-[#1c2938]">
+                                                {currencySymbol}{line.netRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                                             </span>
+                                             <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 min-w-[44px] text-center">
+                                                {line.sharePercent}%
+                                             </span>
+                                          </div>
+                                       </div>
+                                       <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                                          <div
+                                             className="h-full rounded-full transition-all duration-500"
+                                             style={{ width: `${Math.max(line.sharePercent, line.netRevenue > 0 ? 3 : 0)}%`, backgroundColor: line.color }}
+                                          />
+                                       </div>
+                                       {goalPct !== null && (
+                                          <p className="text-[10px] text-slate-400 text-right">
+                                             Meta mensual: {goalPct}% de {currencySymbol}{line.monthlyGoal!.toLocaleString()}
+                                          </p>
+                                       )}
+                                    </div>
+                                 );
+                              })}
+                           </div>
+                        ) : (
+                           <div className="py-8 text-center space-y-2">
+                              <p className="text-xs text-slate-400">Crea tus líneas de negocio en Catálogo para ver su peso aquí.</p>
+                              <button
+                                 onClick={() => onNavigate && onNavigate(AppView.CATALOG)}
+                                 className="text-xs font-bold text-[#27bea5] hover:underline"
+                              >
+                                 Ir a Catálogo →
+                              </button>
+                           </div>
+                        )}
+                     </div>
+
+                     {/* CARD B: BY PARTNER */}
+                     <div className="bg-white rounded-[2rem] p-6 border border-slate-100 shadow-sm flex flex-col justify-between gap-4">
+                        <div className="flex items-center justify-between">
+                           <h4 className="text-sm font-bold text-[#1c2938] uppercase tracking-wider flex items-center gap-2">
+                              <Handshake className="w-4 h-4 text-blue-500" /> Por Partner vs Directo
+                           </h4>
+                           <button
+                              onClick={() => onNavigate && onNavigate(AppView.PARTNERS)}
+                              className="text-[11px] font-bold text-slate-400 hover:text-[#27bea5] transition-colors"
+                           >
+                              Gestionar
+                           </button>
+                        </div>
+
+                        {/* Direct vs Partner Split Bar */}
+                        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 space-y-2">
+                           <div className="flex justify-between text-[11px] font-bold">
+                              <span className="text-[#1c2938]">Directo {channelAnalytics.directSharePercent}%</span>
+                              <span className="text-[#27bea5]">Partners {channelAnalytics.partnerSharePercent}%</span>
+                           </div>
+                           <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden flex">
+                              <div className="h-full bg-[#1c2938] transition-all duration-500" style={{ width: `${channelAnalytics.directSharePercent}%` }} />
+                              <div className="h-full bg-[#27bea5] transition-all duration-500" style={{ width: `${channelAnalytics.partnerSharePercent}%` }} />
+                           </div>
+                        </div>
+
+                        {channelAnalytics.byPartner.length > 0 ? (
+                           <div className="space-y-3.5">
+                              {channelAnalytics.byPartner.slice(0, 4).map(p => (
+                                 <div key={p.id} className="space-y-1.5">
+                                    <div className="flex items-center justify-between text-xs">
+                                       <div className="min-w-0 pr-2">
+                                          <span className="font-bold text-[#1c2938] flex items-center gap-2 truncate">
+                                             <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: p.color }} />
+                                             <span className="truncate">{p.name}</span>
+                                          </span>
+                                          <span className="block text-[10px] text-slate-400 truncate pl-4">{p.dealSummary}</span>
+                                       </div>
+                                       <div className="flex items-center gap-2 flex-shrink-0">
+                                          <span className="font-black text-[#1c2938]">
+                                             {currencySymbol}{p.netRevenue.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                                          </span>
+                                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 min-w-[44px] text-center">
+                                             {p.sharePercent}%
+                                          </span>
+                                       </div>
+                                    </div>
+                                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                                       <div
+                                          className="h-full rounded-full transition-all duration-500"
+                                          style={{ width: `${Math.max(p.sharePercent, p.netRevenue > 0 ? 3 : 0)}%`, backgroundColor: p.color }}
+                                       />
+                                    </div>
+                                 </div>
+                              ))}
+                           </div>
+                        ) : (
+                           <div className="py-6 text-center space-y-2">
+                              <p className="text-xs text-slate-400">Agrega tus partners y acuerdos en Clientes → Partners.</p>
+                              <button
+                                 onClick={() => onNavigate && onNavigate(AppView.PARTNERS)}
+                                 className="text-xs font-bold text-[#27bea5] hover:underline"
+                              >
+                                 Configurar Partners →
+                              </button>
+                           </div>
+                        )}
+                     </div>
+                  </div>
+               </div>
+            )}
 
             {/* 3. RECENT ACTIVITY LIST (Visceral: Clean & Card-based) */}
             <div>

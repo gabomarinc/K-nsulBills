@@ -4,6 +4,7 @@ export enum AppView {
   WIZARD = 'WIZARD', // New AI Flow
   INVOICES = 'INVOICES',
   CLIENTS = 'CLIENTS', // New Clients View
+  PARTNERS = 'PARTNERS', // Partners / Resellers View (Optional Module)
   CLIENT_DETAIL = 'CLIENT_DETAIL', // New View
   SETTINGS = 'SETTINGS',
   INVOICE_DETAIL = 'INVOICE_DETAIL', // New View
@@ -57,6 +58,43 @@ export interface DbProvider {
   notes?: string;
 }
 
+export interface BusinessModulesConfig {
+  salesChannelsEnabled: boolean;
+  salesChannelsActivatedAt?: string;
+}
+
+export interface BusinessLine {
+  id: string;
+  name: string;
+  description?: string;
+  color: string;
+  monthlyGoal?: number;
+  isActive?: boolean;
+  createdAt?: string;
+}
+
+export type PartnerFlowType = 'INCOMING' | 'OUTGOING';
+export type PartnerSchemeType = 'PERCENTAGE' | 'FIXED' | 'MIXED_ALWAYS' | 'MIXED_THRESHOLD';
+
+export interface Partner {
+  id: string;
+  name: string;
+  category?: string;
+  contactName?: string;
+  email?: string;
+  phone?: string;
+  notes?: string;
+  status: 'ACTIVE' | 'INACTIVE';
+  color: string;
+  defaultBusinessLineId?: string;
+  flowType: PartnerFlowType;
+  schemeType: PartnerSchemeType;
+  percentageRate?: number;
+  fixedAmount?: number;
+  thresholdAmount?: number;
+  createdAt?: string;
+}
+
 export interface CatalogItem {
   id: string;
   name: string;
@@ -65,6 +103,7 @@ export interface CatalogItem {
   description?: string; // Added optional description
   sku?: string; // Added optional SKU
   isRecurring?: boolean; // New: Monthly/Recurring flag
+  businessLineId?: string; // Optional link to BusinessLine
 }
 
 export interface BrandingConfig {
@@ -197,6 +236,9 @@ export interface UserProfile {
   // Accountant Specific
   managedUserIds?: string[];
   isAccountant?: boolean;
+
+  // Optional SaaS Modules
+  businessModules?: BusinessModulesConfig;
 }
 
 export interface AccountantTask {
@@ -219,6 +261,8 @@ export interface InvoiceItem {
   quantity: number;
   price: number;
   tax: number;
+  catalogItemId?: string;
+  businessLineId?: string;
 }
 
 export interface TimelineEvent {
@@ -298,6 +342,13 @@ export interface Invoice {
   recurrence?: InvoiceRecurrence;
   // Payment gateway fee flag
   payViaGateway?: boolean;
+
+  // Optional Sales Channels (Business Line & Partner attribution)
+  businessLineId?: string;
+  businessLineName?: string;
+  partnerId?: string;
+  partnerName?: string;
+  partnerCommissionOverride?: number;
 }
 
 export interface ParsedInvoiceData {

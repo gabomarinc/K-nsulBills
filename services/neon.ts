@@ -1,6 +1,6 @@
 
 import { Client } from '@neondatabase/serverless';
-import { Invoice, UserProfile, DbClient, DbProvider, CatalogItem, PaymentIntegration } from '../types';
+import { Invoice, UserProfile, DbClient, DbProvider, CatalogItem, PaymentIntegration, BusinessLine, Partner } from '../types';
 import bcrypt from 'bcryptjs';
 
 // Monkey-patch Client.connect to support automatic retries when database is waking up
@@ -491,6 +491,7 @@ export const fetchCatalogItemsFromDb = async (userId: string): Promise<CatalogIt
       await client.query(`ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS is_recurring BOOLEAN DEFAULT FALSE;`);
       await client.query(`ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS description TEXT;`);
       await client.query(`ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS cost NUMERIC;`);
+      await client.query(`ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS business_line_id TEXT;`);
       await client.query(`ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();`);
     } catch (migError) {
       // Ignore errors if columns already exist or generic warnings
@@ -507,7 +508,8 @@ export const fetchCatalogItemsFromDb = async (userId: string): Promise<CatalogIt
       cost: row.cost ? parseFloat(row.cost) : undefined,
       description: row.description,
       isRecurring: row.is_recurring,
-      sku: row.sku
+      sku: row.sku,
+      businessLineId: row.business_line_id || undefined
     }));
   } catch (error) {
     console.error("Fetch Catalog Error:", error);
@@ -523,9 +525,11 @@ export const saveCatalogItemToDb = async (item: CatalogItem, userId: string): Pr
   try {
     await client.connect();
 
+    await client.query(`ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS business_line_id TEXT;`).catch(() => {});
+
     const query = `
-      INSERT INTO catalog_items (id, user_id, name, price, cost, description, is_recurring, sku, updated_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+      INSERT INTO catalog_items (id, user_id, name, price, cost, description, is_recurring, sku, business_line_id, updated_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
       ON CONFLICT (id) DO UPDATE SET 
         name = EXCLUDED.name,
         price = EXCLUDED.price,
@@ -533,6 +537,7 @@ export const saveCatalogItemToDb = async (item: CatalogItem, userId: string): Pr
         description = EXCLUDED.description,
         is_recurring = EXCLUDED.is_recurring,
         sku = EXCLUDED.sku,
+        business_line_id = EXCLUDED.business_line_id,
         updated_at = NOW();
     `;
 
@@ -544,7 +549,8 @@ export const saveCatalogItemToDb = async (item: CatalogItem, userId: string): Pr
       item.cost !== undefined ? item.cost : null,
       item.description || null,
       item.isRecurring || false,
-      item.sku || null
+      item.sku || null,
+      item.businessLineId || null
     ]);
 
     await client.end();
@@ -1428,3 +1434,324 @@ function triggerSuiteAutomation(appCode: string, triggerName: string, userId: st
     })
   }).catch(err => console.error("Error triggering automation:", err));
 }
+
+// ============================================================================
+// OPTIONAL MODULE: BUSINESS LINES & PARTNERS (SALES CHANNELS)
+// ============================================================================
+
+export const initializeSalesChannelsDb = async (userId: string): Promise<{ success: boolean; error?: string }> => {
+  const client = getDbClient();
+  if (!client) return { success: true }; // Offline/local fallback
+
+  try {
+    await client.connect();
+
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS business_lines (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT,
+        color TEXT DEFAULT '#27bea5',
+        monthly_goal NUMERIC,
+        is_active BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      );
+    `);
+
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS partners (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        category TEXT,
+        contact_name TEXT,
+        email TEXT,
+        phone TEXT,
+        notes TEXT,
+        status TEXT DEFAULT 'ACTIVE',
+        color TEXT DEFAULT '#3b82f6',
+        default_business_line_id TEXT,
+        flow_type TEXT NOT NULL DEFAULT 'OUTGOING',
+        scheme_type TEXT NOT NULL DEFAULT 'PERCENTAGE',
+        percentage_rate NUMERIC,
+        fixed_amount NUMERIC,
+        threshold_amount NUMERIC,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      );
+    `);
+
+    // Ensure catalog_items has business_line_id
+    await client.query(`ALTER TABLE catalog_items ADD COLUMN IF NOT EXISTS business_line_id TEXT;`).catch(() => {});
+
+    await client.end();
+    await logAuditAction(userId, 'ENABLE_SALES_CHANNELS_MODULE', { tablesInitialized: ['business_lines', 'partners'] });
+    return { success: true };
+  } catch (error: any) {
+    console.error("Initialize Sales Channels DB Error:", error);
+    return { success: false, error: error.message || 'Database initialization failed' };
+  }
+};
+
+export const fetchBusinessLinesFromDb = async (userId: string): Promise<BusinessLine[]> => {
+  const client = getDbClient();
+  if (!client) return [];
+
+  try {
+    await client.connect();
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS business_lines (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT,
+        color TEXT DEFAULT '#27bea5',
+        monthly_goal NUMERIC,
+        is_active BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      );
+    `);
+
+    const result = await client.query(
+      'SELECT * FROM business_lines WHERE user_id = $1 ORDER BY created_at ASC',
+      [userId]
+    );
+    await client.end();
+
+    return result.rows.map(row => ({
+      id: row.id,
+      name: row.name,
+      description: row.description || undefined,
+      color: row.color || '#27bea5',
+      monthlyGoal: row.monthly_goal !== null && row.monthly_goal !== undefined ? parseFloat(row.monthly_goal) : undefined,
+      isActive: row.is_active !== false,
+      createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined,
+    }));
+  } catch (error) {
+    console.error("Fetch Business Lines Error:", error);
+    return [];
+  }
+};
+
+export const saveBusinessLineToDb = async (line: BusinessLine, userId: string): Promise<{ success: boolean; error?: string }> => {
+  const client = getDbClient();
+  if (!client) return { success: false, error: 'Database client not initialized.' };
+
+  try {
+    await client.connect();
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS business_lines (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT,
+        color TEXT DEFAULT '#27bea5',
+        monthly_goal NUMERIC,
+        is_active BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      );
+    `);
+
+    await client.query(
+      `INSERT INTO business_lines (id, user_id, name, description, color, monthly_goal, is_active, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         name = EXCLUDED.name,
+         description = EXCLUDED.description,
+         color = EXCLUDED.color,
+         monthly_goal = EXCLUDED.monthly_goal,
+         is_active = EXCLUDED.is_active,
+         updated_at = NOW();`,
+      [
+        line.id,
+        userId,
+        line.name,
+        line.description || null,
+        line.color || '#27bea5',
+        line.monthlyGoal !== undefined && line.monthlyGoal !== null ? line.monthlyGoal : null,
+        line.isActive !== false,
+      ]
+    );
+    await client.end();
+    return { success: true };
+  } catch (error: any) {
+    console.error("Save Business Line Error:", error);
+    return { success: false, error: error.message || 'Unknown error' };
+  }
+};
+
+export const deleteBusinessLineFromDb = async (lineId: string, userId: string): Promise<boolean> => {
+  const client = getDbClient();
+  if (!client) return false;
+
+  try {
+    await client.connect();
+    // Unlink catalog items referencing this line first
+    await client.query(
+      'UPDATE catalog_items SET business_line_id = NULL WHERE business_line_id = $1 AND user_id = $2',
+      [lineId, userId]
+    ).catch(() => {});
+    await client.query('DELETE FROM business_lines WHERE id = $1 AND user_id = $2', [lineId, userId]);
+    await client.end();
+    return true;
+  } catch (error) {
+    console.error("Delete Business Line Error:", error);
+    return false;
+  }
+};
+
+export const fetchPartnersFromDb = async (userId: string): Promise<Partner[]> => {
+  const client = getDbClient();
+  if (!client) return [];
+
+  try {
+    await client.connect();
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS partners (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        category TEXT,
+        contact_name TEXT,
+        email TEXT,
+        phone TEXT,
+        notes TEXT,
+        status TEXT DEFAULT 'ACTIVE',
+        color TEXT DEFAULT '#3b82f6',
+        default_business_line_id TEXT,
+        flow_type TEXT NOT NULL DEFAULT 'OUTGOING',
+        scheme_type TEXT NOT NULL DEFAULT 'PERCENTAGE',
+        percentage_rate NUMERIC,
+        fixed_amount NUMERIC,
+        threshold_amount NUMERIC,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      );
+    `);
+
+    const result = await client.query(
+      'SELECT * FROM partners WHERE user_id = $1 ORDER BY created_at DESC',
+      [userId]
+    );
+    await client.end();
+
+    return result.rows.map(row => ({
+      id: row.id,
+      name: row.name,
+      category: row.category || undefined,
+      contactName: row.contact_name || undefined,
+      email: row.email || undefined,
+      phone: row.phone || undefined,
+      notes: row.notes || undefined,
+      status: (row.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE') as 'ACTIVE' | 'INACTIVE',
+      color: row.color || '#3b82f6',
+      defaultBusinessLineId: row.default_business_line_id || undefined,
+      flowType: (row.flow_type === 'INCOMING' ? 'INCOMING' : 'OUTGOING') as 'INCOMING' | 'OUTGOING',
+      schemeType: (row.scheme_type || 'PERCENTAGE') as Partner['schemeType'],
+      percentageRate: row.percentage_rate !== null && row.percentage_rate !== undefined ? parseFloat(row.percentage_rate) : undefined,
+      fixedAmount: row.fixed_amount !== null && row.fixed_amount !== undefined ? parseFloat(row.fixed_amount) : undefined,
+      thresholdAmount: row.threshold_amount !== null && row.threshold_amount !== undefined ? parseFloat(row.threshold_amount) : undefined,
+      createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined,
+    }));
+  } catch (error) {
+    console.error("Fetch Partners Error:", error);
+    return [];
+  }
+};
+
+export const savePartnerToDb = async (partner: Partner, userId: string): Promise<{ success: boolean; error?: string }> => {
+  const client = getDbClient();
+  if (!client) return { success: false, error: 'Database client not initialized.' };
+
+  try {
+    await client.connect();
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS partners (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        category TEXT,
+        contact_name TEXT,
+        email TEXT,
+        phone TEXT,
+        notes TEXT,
+        status TEXT DEFAULT 'ACTIVE',
+        color TEXT DEFAULT '#3b82f6',
+        default_business_line_id TEXT,
+        flow_type TEXT NOT NULL DEFAULT 'OUTGOING',
+        scheme_type TEXT NOT NULL DEFAULT 'PERCENTAGE',
+        percentage_rate NUMERIC,
+        fixed_amount NUMERIC,
+        threshold_amount NUMERIC,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      );
+    `);
+
+    await client.query(
+      `INSERT INTO partners (
+        id, user_id, name, category, contact_name, email, phone, notes, status, color,
+        default_business_line_id, flow_type, scheme_type, percentage_rate, fixed_amount, threshold_amount, updated_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
+      ON CONFLICT (id) DO UPDATE SET
+        name = EXCLUDED.name,
+        category = EXCLUDED.category,
+        contact_name = EXCLUDED.contact_name,
+        email = EXCLUDED.email,
+        phone = EXCLUDED.phone,
+        notes = EXCLUDED.notes,
+        status = EXCLUDED.status,
+        color = EXCLUDED.color,
+        default_business_line_id = EXCLUDED.default_business_line_id,
+        flow_type = EXCLUDED.flow_type,
+        scheme_type = EXCLUDED.scheme_type,
+        percentage_rate = EXCLUDED.percentage_rate,
+        fixed_amount = EXCLUDED.fixed_amount,
+        threshold_amount = EXCLUDED.threshold_amount,
+        updated_at = NOW();`,
+      [
+        partner.id,
+        userId,
+        partner.name,
+        partner.category || null,
+        partner.contactName || null,
+        partner.email || null,
+        partner.phone || null,
+        partner.notes || null,
+        partner.status || 'ACTIVE',
+        partner.color || '#3b82f6',
+        partner.defaultBusinessLineId || null,
+        partner.flowType || 'OUTGOING',
+        partner.schemeType || 'PERCENTAGE',
+        partner.percentageRate !== undefined && partner.percentageRate !== null ? partner.percentageRate : null,
+        partner.fixedAmount !== undefined && partner.fixedAmount !== null ? partner.fixedAmount : null,
+        partner.thresholdAmount !== undefined && partner.thresholdAmount !== null ? partner.thresholdAmount : null,
+      ]
+    );
+    await client.end();
+    return { success: true };
+  } catch (error: any) {
+    console.error("Save Partner Error:", error);
+    return { success: false, error: error.message || 'Unknown error' };
+  }
+};
+
+export const deletePartnerFromDb = async (partnerId: string, userId: string): Promise<boolean> => {
+  const client = getDbClient();
+  if (!client) return false;
+
+  try {
+    await client.connect();
+    await client.query('DELETE FROM partners WHERE id = $1 AND user_id = $2', [partnerId, userId]);
+    await client.end();
+    return true;
+  } catch (error) {
+    console.error("Delete Partner Error:", error);
+    return false;
+  }
+};

@@ -4,10 +4,12 @@ import {
   Plus, Search, Edit2, Trash2, Tag, 
   Sparkles, Loader2, ArrowRight, TrendingUp, X,
   ShoppingBag, MoreVertical, Wand2, Info,
-  AlignLeft, List, CalendarClock, Package, Check, Calculator, AlertCircle, Lock, Save
+  AlignLeft, List, CalendarClock, Package, Check, Calculator, AlertCircle, Lock, Save,
+  Layers, LayoutGrid, FolderKanban
 } from 'lucide-react';
-import { CatalogItem, PriceAnalysisResult, UserProfile } from '../types';
+import { CatalogItem, PriceAnalysisResult, UserProfile, BusinessLine } from '../types';
 import { analyzePriceMarket, enhanceProductDescription, AI_ERROR_BLOCKED } from '../services/geminiService';
+import { BUSINESS_LINE_COLORS } from '../services/salesChannelsService';
 import { useAlert } from './AlertSystem';
 
 interface CatalogDashboardProps {
@@ -17,16 +19,45 @@ interface CatalogDashboardProps {
   onSaveItem: (item: CatalogItem) => Promise<void>; // Updated type to Promise
   onDeleteItem: (id: string) => void;
   referenceHourlyRate?: number;
-  currentUser?: UserProfile; 
+  currentUser?: UserProfile;
+  salesChannelsEnabled?: boolean;
+  businessLines?: BusinessLine[];
+  onSaveBusinessLine?: (line: BusinessLine) => Promise<void>;
+  onDeleteBusinessLine?: (id: string) => Promise<void>;
 }
 
-const CatalogDashboard: React.FC<CatalogDashboardProps> = ({ items, userCountry, apiKey, onSaveItem, onDeleteItem, referenceHourlyRate, currentUser }) => {
+const CatalogDashboard: React.FC<CatalogDashboardProps> = ({
+  items,
+  userCountry,
+  apiKey,
+  onSaveItem,
+  onDeleteItem,
+  referenceHourlyRate,
+  currentUser,
+  salesChannelsEnabled = false,
+  businessLines = [],
+  onSaveBusinessLine,
+  onDeleteBusinessLine
+}) => {
   const [searchTerm, setSearchTerm] = useState('');
+  const [selectedLineFilter, setSelectedLineFilter] = useState<string>('ALL');
+  const [groupByLine, setGroupByLine] = useState<boolean>(true);
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 12;
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  React.useEffect(() => { setCurrentPage(1); }, [searchTerm]);
+  // Business Line Modal State
+  const [isLineModalOpen, setIsLineModalOpen] = useState(false);
+  const [editingLine, setEditingLine] = useState<BusinessLine | null>(null);
+  const [lineForm, setLineForm] = useState<Partial<BusinessLine>>({
+    name: '',
+    description: '',
+    color: BUSINESS_LINE_COLORS[0],
+    monthlyGoal: undefined,
+  });
+  const [isSavingLine, setIsSavingLine] = useState(false);
+
+  React.useEffect(() => { setCurrentPage(1); }, [searchTerm, selectedLineFilter]);
   const [editingItem, setEditingItem] = useState<CatalogItem | null>(null);
   
   // Loading State for Save
@@ -46,9 +77,67 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({ items, userCountry,
   const [analysis, setAnalysis] = useState<PriceAnalysisResult | null>(null);
   const [isEnhancing, setIsEnhancing] = useState(false); 
 
-  const filteredItems = items.filter(item => 
-    item.name.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredItems = items.filter(item => {
+    const matchesSearch = item.name.toLowerCase().includes(searchTerm.toLowerCase());
+    if (!matchesSearch) return false;
+    if (!salesChannelsEnabled || selectedLineFilter === 'ALL') return true;
+    if (selectedLineFilter === 'UNASSIGNED') return !item.businessLineId;
+    return item.businessLineId === selectedLineFilter;
+  });
+
+  const getLineById = (id?: string) => businessLines.find(l => l.id === id);
+
+  const openNewLineModal = () => {
+    setEditingLine(null);
+    setLineForm({
+      name: '',
+      description: '',
+      color: BUSINESS_LINE_COLORS[businessLines.length % BUSINESS_LINE_COLORS.length],
+      monthlyGoal: undefined,
+    });
+    setIsLineModalOpen(true);
+  };
+
+  const openEditLineModal = (line: BusinessLine) => {
+    setEditingLine(line);
+    setLineForm(line);
+    setIsLineModalOpen(true);
+  };
+
+  const handleSaveLine = async () => {
+    if (!lineForm.name?.trim() || !onSaveBusinessLine) return;
+    setIsSavingLine(true);
+    try {
+      const payload: BusinessLine = editingLine
+        ? { ...editingLine, ...lineForm, name: lineForm.name.trim() } as BusinessLine
+        : {
+            id: `bl_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+            name: lineForm.name.trim(),
+            description: lineForm.description?.trim() || '',
+            color: lineForm.color || BUSINESS_LINE_COLORS[0],
+            monthlyGoal: lineForm.monthlyGoal ? Number(lineForm.monthlyGoal) : undefined,
+            isActive: true,
+          };
+      await onSaveBusinessLine(payload);
+      setIsLineModalOpen(false);
+    } finally {
+      setIsSavingLine(false);
+    }
+  };
+
+  const handleDeleteLine = async (line: BusinessLine) => {
+    if (!onDeleteBusinessLine) return;
+    const confirmed = await alert.confirm({
+      title: `¿Eliminar línea "${line.name}"?`,
+      message: 'Los servicios/productos dentro de esta línea no se eliminarán, solo quedarán sin línea asignada.',
+      confirmText: 'Sí, Eliminar',
+      type: 'danger',
+    });
+    if (confirmed) {
+      await onDeleteBusinessLine(line.id);
+      if (selectedLineFilter === line.id) setSelectedLineFilter('ALL');
+    }
+  };
 
   const totalPages = Math.ceil(filteredItems.length / ITEMS_PER_PAGE);
   const currentItems = filteredItems.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
@@ -60,9 +149,16 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({ items, userCountry,
     setIsModalOpen(true);
   };
 
-  const handleAddNew = () => {
+  const handleAddNew = (defaultLineId?: string) => {
     setEditingItem(null);
-    setFormData({ name: '', price: 0, cost: 0, description: '', isRecurring: false });
+    setFormData({
+      name: '',
+      price: 0,
+      cost: 0,
+      description: '',
+      isRecurring: false,
+      businessLineId: defaultLineId || (selectedLineFilter !== 'ALL' && selectedLineFilter !== 'UNASSIGNED' ? selectedLineFilter : undefined)
+    });
     setAnalysis(null);
     setIsModalOpen(true);
   };
@@ -96,7 +192,8 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({ items, userCountry,
             price: formData.price,
             cost: formData.cost,
             description: formData.description || '',
-            isRecurring: formData.isRecurring
+            isRecurring: formData.isRecurring,
+            businessLineId: formData.businessLineId || undefined
           };
           await onSaveItem(newItem);
         }
@@ -173,7 +270,7 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({ items, userCountry,
            </div>
 
            <button 
-             onClick={handleAddNew}
+             onClick={() => handleAddNew()}
              className="bg-[#1c2938] text-white px-6 py-3.5 rounded-2xl font-bold hover:bg-[#27bea5] transition-all flex items-center gap-2 shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:translate-y-0 group"
            >
              <Plus className="w-5 h-5 group-hover:rotate-90 transition-transform" />
@@ -182,9 +279,235 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({ items, userCountry,
         </div>
       </div>
 
-      {/* GRID LAYOUT */}
+      {/* OPTIONAL MODULE: BUSINESS LINES BAR */}
+      {salesChannelsEnabled && (
+        <div className="bg-white rounded-[2rem] border border-slate-100 shadow-sm p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#27bea5]/10 text-[#27bea5] flex items-center justify-center">
+                <Layers className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-[#1c2938]">Líneas de Negocio</h2>
+                <p className="text-xs text-slate-400">Agrupa tus productos y servicios por línea para medir qué genera más ingresos.</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {businessLines.length > 0 && selectedLineFilter === 'ALL' && (
+                <div className="flex bg-slate-100 p-1 rounded-xl">
+                  <button
+                    onClick={() => setGroupByLine(true)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${groupByLine ? 'bg-white text-[#1c2938] shadow-sm' : 'text-slate-500'}`}
+                    title="Agrupar por línea de negocio"
+                  >
+                    <FolderKanban className="w-3.5 h-3.5" /> Por Línea
+                  </button>
+                  <button
+                    onClick={() => setGroupByLine(false)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${!groupByLine ? 'bg-white text-[#1c2938] shadow-sm' : 'text-slate-500'}`}
+                    title="Vista general"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" /> Todos
+                  </button>
+                </div>
+              )}
+              <button
+                onClick={openNewLineModal}
+                className="px-4 py-2 rounded-xl bg-[#27bea5]/10 text-[#27bea5] hover:bg-[#27bea5] hover:text-white text-xs font-bold transition-all flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" /> Nueva Línea
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setSelectedLineFilter('ALL')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all border ${
+                selectedLineFilter === 'ALL'
+                  ? 'bg-[#1c2938] text-white border-[#1c2938]'
+                  : 'bg-slate-50 text-slate-600 border-slate-100 hover:border-slate-200'
+              }`}
+            >
+              Todas ({items.length})
+            </button>
+
+            {businessLines.map((line) => {
+              const count = items.filter((i) => i.businessLineId === line.id).length;
+              const isSelected = selectedLineFilter === line.id;
+              return (
+                <div
+                  key={line.id}
+                  className={`group/pill inline-flex items-center gap-1.5 pl-3 pr-2 py-1.5 rounded-xl text-xs font-bold transition-all border ${
+                    isSelected
+                      ? 'bg-[#1c2938] text-white border-[#1c2938]'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <button
+                    onClick={() => setSelectedLineFilter(line.id)}
+                    className="flex items-center gap-2"
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: line.color }} />
+                    <span>{line.name}</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-md ${isSelected ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                      {count}
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => openEditLineModal(line)}
+                    className={`p-1 rounded-lg transition-colors ${isSelected ? 'text-slate-300 hover:text-white hover:bg-white/10' : 'text-slate-400 hover:text-[#1c2938] hover:bg-slate-100'}`}
+                    title="Editar línea"
+                  >
+                    <Edit2 className="w-3 h-3" />
+                  </button>
+                  <button
+                    onClick={() => handleDeleteLine(line)}
+                    className={`p-1 rounded-lg transition-colors ${isSelected ? 'text-slate-300 hover:text-rose-300 hover:bg-white/10' : 'text-slate-400 hover:text-rose-500 hover:bg-rose-50'}`}
+                    title="Eliminar línea"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
+
+            {items.some((i) => !i.businessLineId) && (
+              <button
+                onClick={() => setSelectedLineFilter('UNASSIGNED')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all border ${
+                  selectedLineFilter === 'UNASSIGNED'
+                    ? 'bg-[#1c2938] text-white border-[#1c2938]'
+                    : 'bg-slate-50 text-slate-500 border-slate-100 hover:border-slate-200'
+                }`}
+              >
+                Sin línea ({items.filter((i) => !i.businessLineId).length})
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* GROUPED VIEW BY BUSINESS LINE (WHEN ENABLED) */}
+      {salesChannelsEnabled && groupByLine && selectedLineFilter === 'ALL' && businessLines.length > 0 ? (
+        <div className="space-y-8">
+          {businessLines.map((line) => {
+            const lineItems = filteredItems.filter((i) => i.businessLineId === line.id);
+            return (
+              <div key={line.id} className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-2">
+                  <div className="flex items-center gap-3">
+                    <span className="w-3.5 h-3.5 rounded-full shadow-sm" style={{ backgroundColor: line.color }} />
+                    <h3 className="text-xl font-bold text-[#1c2938]">{line.name}</h3>
+                    <span className="text-xs font-bold text-slate-400 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                      {lineItems.length} {lineItems.length === 1 ? 'ítem' : 'ítems'}
+                    </span>
+                    {line.monthlyGoal && line.monthlyGoal > 0 && (
+                      <span className="text-xs font-semibold text-slate-500 bg-white border border-slate-200 px-2.5 py-0.5 rounded-full">
+                        Meta: ${line.monthlyGoal.toLocaleString()}/mes
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => handleAddNew(line.id)}
+                    className="text-xs font-bold text-[#27bea5] hover:text-[#1c2938] flex items-center gap-1 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Agregar a {line.name}
+                  </button>
+                </div>
+
+                {lineItems.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {lineItems.map((item) => (
+                      <div key={item.id} className="bg-white p-7 rounded-[2rem] shadow-sm hover:shadow-xl border border-slate-100 hover:border-[#27bea5]/30 transition-all duration-300 group relative flex flex-col hover:-translate-y-1">
+                        <div className="flex justify-between items-start mb-4">
+                          <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${item.isRecurring ? 'bg-purple-50 text-purple-500' : 'bg-slate-50 text-[#27bea5]'}`}>
+                            {item.isRecurring ? <CalendarClock className="w-6 h-6" /> : <Tag className="w-6 h-6" />}
+                          </div>
+                          <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button onClick={() => handleEdit(item)} className="p-2 text-slate-400 hover:text-[#1c2938] hover:bg-slate-50 rounded-xl transition-colors" title="Editar">
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                            <button onClick={() => handleDelete(item.id)} className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors" title="Eliminar">
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex-1">
+                          <h4 className="text-lg font-bold text-[#1c2938] mb-1.5 leading-tight">{item.name}</h4>
+                          <p className="text-sm text-slate-500 line-clamp-2 leading-relaxed font-light min-h-[40px]">
+                            {item.description || 'Sin descripción detallada.'}
+                          </p>
+                        </div>
+                        <div className="mt-5 pt-4 border-t border-slate-50 flex items-center justify-between">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest bg-slate-50 px-2 py-1 rounded-lg">
+                            {item.isRecurring ? 'Suscripción' : 'Pago Único'}
+                          </span>
+                          <span className="text-xl font-bold text-[#1c2938] tracking-tight">
+                            ${item.price.toLocaleString()}
+                            {item.isRecurring && <span className="text-xs text-slate-400 font-medium">/mes</span>}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="p-6 rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 flex items-center justify-between">
+                    <span className="text-sm text-slate-400">Aún no hay productos o servicios en esta línea.</span>
+                    <button
+                      onClick={() => handleAddNew(line.id)}
+                      className="text-xs font-bold text-[#27bea5] hover:underline flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Crear primero
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {filteredItems.some((i) => !i.businessLineId) && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3 px-2">
+                <span className="w-3.5 h-3.5 rounded-full bg-slate-300" />
+                <h3 className="text-lg font-bold text-slate-500">Sin Línea Asignada</h3>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {filteredItems
+                  .filter((i) => !i.businessLineId)
+                  .map((item) => (
+                    <div key={item.id} className="bg-white p-7 rounded-[2rem] shadow-sm hover:shadow-xl border border-slate-100 transition-all duration-300 group relative flex flex-col">
+                      <div className="flex justify-between items-start mb-4">
+                        <div className="w-12 h-12 rounded-2xl bg-slate-50 text-slate-400 flex items-center justify-center">
+                          {item.isRecurring ? <CalendarClock className="w-6 h-6" /> : <Tag className="w-6 h-6" />}
+                        </div>
+                        <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <button onClick={() => handleEdit(item)} className="p-2 text-slate-400 hover:text-[#1c2938] hover:bg-slate-50 rounded-xl" title="Editar">
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button onClick={() => handleDelete(item.id)} className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl" title="Eliminar">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                      <h4 className="text-lg font-bold text-[#1c2938] mb-1.5">{item.name}</h4>
+                      <p className="text-sm text-slate-500 line-clamp-2 flex-1 font-light">{item.description || 'Sin descripción.'}</p>
+                      <div className="mt-5 pt-4 border-t border-slate-50 flex items-center justify-between">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase bg-slate-50 px-2 py-1 rounded-lg">Sin línea</span>
+                        <span className="text-xl font-bold text-[#1c2938]">${item.price.toLocaleString()}</span>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+      /* GRID LAYOUT */
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-        {currentItems.map(item => (
+        {currentItems.map(item => {
+          const itemLine = salesChannelsEnabled ? getLineById(item.businessLineId) : undefined;
+          return (
            <div key={item.id} className="bg-white p-8 rounded-[2rem] shadow-sm hover:shadow-xl border border-slate-50 hover:border-[#27bea5]/30 transition-all duration-300 group relative flex flex-col hover:-translate-y-1">
               
               {/* Top Row */}
@@ -205,6 +528,12 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({ items, userCountry,
               </div>
                      {/* Content */}
               <div className="flex-1">
+                {itemLine && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full mb-2 bg-slate-50 text-slate-600 border border-slate-100">
+                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: itemLine.color }} />
+                    {itemLine.name}
+                  </span>
+                )}
                 <h3 className="text-xl font-bold text-[#1c2938] mb-2 leading-tight">{item.name}</h3>
                 <p className="text-sm text-slate-500 line-clamp-3 leading-relaxed font-light min-h-[60px]">
                   {item.description || 'Sin descripción detallada. Agrega una para potenciar tus ventas.'}
@@ -241,7 +570,8 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({ items, userCountry,
                   </span>
               </div>
            </div>
-        ))}
+          );
+        })}
 
         {/* Empty State - Reflective: Encouraging */}
         {filteredItems.length === 0 && (
@@ -253,14 +583,15 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({ items, userCountry,
              <p className="text-slate-500 max-w-md mx-auto mb-8">
                El primer paso para vender es definir qué ofreces. Agrega tu primer producto o servicio profesional.
              </p>
-             <button onClick={handleAddNew} className="text-[#27bea5] font-bold hover:underline hover:text-[#1c2938] transition-colors flex items-center gap-2">
+             <button onClick={() => handleAddNew()} className="text-[#27bea5] font-bold hover:underline hover:text-[#1c2938] transition-colors flex items-center gap-2">
                Comenzar ahora <ArrowRight className="w-4 h-4" />
              </button>
           </div>
         )}
       </div>
+      )}
 
-      {totalPages > 1 && (
+      {(!salesChannelsEnabled || !groupByLine || selectedLineFilter !== 'ALL' || businessLines.length === 0) && totalPages > 1 && (
         <div className="flex justify-center items-center gap-4 pt-8 pb-4">
           <button 
             onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
@@ -314,6 +645,27 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({ items, userCountry,
                       autoFocus
                     />
                  </div>
+
+                 {/* BUSINESS LINE SELECTOR (OPTIONAL MODULE) */}
+                 {salesChannelsEnabled && (
+                   <div className="space-y-2">
+                     <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1 flex items-center gap-1.5">
+                       <Layers className="w-3.5 h-3.5 text-[#27bea5]" /> Línea de Negocio
+                     </label>
+                     <select
+                       value={formData.businessLineId || ''}
+                       onChange={(e) => setFormData({ ...formData, businessLineId: e.target.value || undefined })}
+                       className="w-full p-3.5 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-2 focus:ring-[#27bea5] focus:bg-white outline-none font-medium text-[#1c2938]"
+                     >
+                       <option value="">Sin línea asignada</option>
+                       {businessLines.map((line) => (
+                         <option key={line.id} value={line.id}>
+                           {line.name}
+                         </option>
+                       ))}
+                     </select>
+                   </div>
+                 )}
 
                   {/* PRICE & COST SECTION */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -535,6 +887,94 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({ items, userCountry,
                  </button>
               </div>
            </div>
+        </div>
+      )}
+
+      {/* BUSINESS LINE MODAL */}
+      {isLineModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1c2938]/40 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="bg-white rounded-[2rem] shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="px-7 py-5 border-b border-slate-100 flex justify-between items-center">
+              <div>
+                <h3 className="font-bold text-[#1c2938] text-xl">
+                  {editingLine ? 'Editar Línea de Negocio' : 'Nueva Línea de Negocio'}
+                </h3>
+                <p className="text-xs text-slate-400">Organiza tus servicios o productos por unidad.</p>
+              </div>
+              <button onClick={() => setIsLineModalOpen(false)} className="p-2 hover:bg-slate-100 rounded-full text-slate-400">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-7 space-y-5">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider">Nombre</label>
+                <input
+                  value={lineForm.name || ''}
+                  onChange={(e) => setLineForm({ ...lineForm, name: e.target.value })}
+                  placeholder="Ej: Desarrollo Web, Real Estate Tech, Consultoría..."
+                  className="w-full p-3.5 bg-slate-50 border border-slate-100 rounded-xl focus:ring-2 focus:ring-[#27bea5] focus:bg-white outline-none font-medium text-[#1c2938]"
+                  autoFocus
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider">Descripción (Opcional)</label>
+                <input
+                  value={lineForm.description || ''}
+                  onChange={(e) => setLineForm({ ...lineForm, description: e.target.value })}
+                  placeholder="Breve resumen de esta línea"
+                  className="w-full p-3.5 bg-slate-50 border border-slate-100 rounded-xl focus:ring-2 focus:ring-[#27bea5] focus:bg-white outline-none text-sm text-slate-700"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider">Meta Mensual (Opcional)</label>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-3.5 text-slate-400 font-bold">$</span>
+                  <input
+                    type="number"
+                    value={lineForm.monthlyGoal ?? ''}
+                    onChange={(e) => setLineForm({ ...lineForm, monthlyGoal: e.target.value ? parseFloat(e.target.value) : undefined })}
+                    placeholder="Ej: 5000"
+                    className="w-full pl-8 p-3.5 bg-slate-50 border border-slate-100 rounded-xl focus:ring-2 focus:ring-[#27bea5] focus:bg-white outline-none font-bold text-[#1c2938]"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider">Color Identificador</label>
+                <div className="flex flex-wrap gap-2.5">
+                  {BUSINESS_LINE_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setLineForm({ ...lineForm, color: c })}
+                      className={`w-8 h-8 rounded-full transition-transform ${lineForm.color === c ? 'scale-110 ring-2 ring-offset-2 ring-[#1c2938]' : 'hover:scale-105'}`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-5 bg-slate-50 border-t border-slate-100 flex gap-3">
+              <button
+                onClick={() => setIsLineModalOpen(false)}
+                className="flex-1 py-3 rounded-xl text-slate-500 font-bold hover:bg-slate-100 text-sm"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleSaveLine}
+                disabled={!lineForm.name?.trim() || isSavingLine}
+                className="flex-1 py-3 rounded-xl bg-[#1c2938] text-white font-bold hover:bg-[#27bea5] disabled:opacity-50 text-sm flex items-center justify-center gap-2 transition-colors"
+              >
+                {isSavingLine ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                Guardar Línea
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
