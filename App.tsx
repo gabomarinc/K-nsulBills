@@ -52,6 +52,7 @@ import {
 import { processInvoicesFollowUp } from './services/followUpService';
 import { performAutomatedStripeSync } from './services/stripeSyncService';
 import { fetchExchangeRates } from './services/currencyService';
+import { getInvoiceGoalDate } from './services/salesChannelsService';
 import { useKindeAuth } from '@kinde-oss/kinde-auth-react';
 
 // --- ROUTING CONFIG ---
@@ -1147,15 +1148,16 @@ const AppContent: React.FC = () => {
     const now = new Date();
     const current = invoices
       .filter(inv => {
-        const d = new Date(inv.date);
-        return (
-          inv.type === 'Invoice' &&
-          inv.status !== 'Borrador' &&
-          inv.status !== 'Rechazada' &&
-          inv.status !== 'Incobrable' &&
-          d.getMonth() === now.getMonth() &&
-          d.getFullYear() === now.getFullYear()
-        );
+        if (
+          inv.type !== 'Invoice' ||
+          inv.status === 'Borrador' ||
+          inv.status === 'Rechazada' ||
+          inv.status === 'Incobrable'
+        ) {
+          return false;
+        }
+        const d = getInvoiceGoalDate(inv);
+        return !!d && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
       })
       .reduce((acc, curr) => acc + (Number(curr.total) || 0), 0);
     return {

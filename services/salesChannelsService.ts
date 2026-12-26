@@ -1,5 +1,18 @@
 import { BusinessLine, CatalogItem, Invoice, Partner } from '../types';
 
+/**
+ * Returns the effective Date on which an invoice counts toward business goals,
+ * or null if explicitly excluded from goals (excludeFromGoal === true).
+ */
+export const getInvoiceGoalDate = (invoice: Invoice): Date | null => {
+  if (invoice.excludeFromGoal) return null;
+  const raw = invoice.goalDate || invoice.date;
+  if (!raw) return null;
+  const normalized = raw.length === 10 ? `${raw}T12:00:00` : raw;
+  const d = new Date(normalized);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
 export interface PartnerEconomics {
   grossAmount: number;
   partnerAmount: number; // Amount paid to partner (OUTGOING) or charged to partner (INCOMING)

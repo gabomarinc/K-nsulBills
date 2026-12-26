@@ -3,7 +3,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { 
   ArrowLeft, Printer, Share2, Download, Building2, 
   CheckCircle2, Loader2, Send, MessageCircle, Smartphone, Mail, Check, AlertTriangle, Edit2, Sparkles, 
-  ChevronDown, XCircle, Wallet, ArrowRight, X, Trash2, CreditCard, Clock, StickyNote, Lock, Link, Landmark, Coins, FileText
+  ChevronDown, XCircle, Wallet, ArrowRight, X, Trash2, CreditCard, Clock, StickyNote, Lock, Link, Landmark, Coins, FileText, Target
 } from 'lucide-react';
 import html2pdf from 'html2pdf.js';
 import { Invoice, UserProfile, TimelineEvent, InvoiceStatus } from '../types';
@@ -35,6 +35,32 @@ const InvoiceDetail: React.FC<InvoiceDetailProps> = ({ invoice, issuer, onBack, 
   const [isSending, setIsSending] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [showStatusMenu, setShowStatusMenu] = useState(false);
+  const [isEditingGoalDate, setIsEditingGoalDate] = useState(false);
+  const [tempGoalMode, setTempGoalMode] = useState<'DEFAULT' | 'CUSTOM_DATE' | 'EXCLUDE'>(() => {
+    if (invoice.excludeFromGoal) return 'EXCLUDE';
+    if (invoice.goalDate) return 'CUSTOM_DATE';
+    return 'DEFAULT';
+  });
+  const [tempGoalDate, setTempGoalDate] = useState<string>(
+    invoice.goalDate || (invoice.date ? invoice.date.split('T')[0] : new Date().toISOString().split('T')[0])
+  );
+
+  useEffect(() => {
+    setTempGoalMode(invoice.excludeFromGoal ? 'EXCLUDE' : invoice.goalDate ? 'CUSTOM_DATE' : 'DEFAULT');
+    setTempGoalDate(invoice.goalDate || (invoice.date ? invoice.date.split('T')[0] : new Date().toISOString().split('T')[0]));
+  }, [invoice.id, invoice.goalDate, invoice.excludeFromGoal, invoice.date]);
+
+  const handleSaveGoalAttribution = () => {
+    if (!onUpdateInvoice) return;
+    const updated: Invoice = {
+      ...invoice,
+      goalDate: tempGoalMode === 'CUSTOM_DATE' && tempGoalDate ? tempGoalDate : undefined,
+      excludeFromGoal: tempGoalMode === 'EXCLUDE' ? true : undefined,
+    };
+    onUpdateInvoice(updated);
+    setIsEditingGoalDate(false);
+    alert.addToast('success', 'Meta Actualizada', 'Se actualizó cómo cuenta esta factura para tu meta.');
+  };
   
   // Payment Modal State
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -619,7 +645,75 @@ const InvoiceDetail: React.FC<InvoiceDetailProps> = ({ invoice, issuer, onBack, 
             </div>
             
             <h3 className="font-bold text-[#1c2938] text-2xl mb-1">{invoice.clientName}</h3>
-            <p className="text-sm text-slate-500 mb-6">{invoice.type === 'Quote' ? 'Cotización' : 'Factura'} #{invoice.id}</p>
+            <p className="text-sm text-slate-500 mb-4">{invoice.type === 'Quote' ? 'Cotización' : 'Factura'} #{invoice.id}</p>
+
+            {/* OPTIONAL GOAL ATTRIBUTION CONTROL (Invoices only) */}
+            {invoice.type === 'Invoice' && onUpdateInvoice && (
+              <div className="mb-5 p-3.5 rounded-2xl bg-slate-50 border border-slate-100 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Target className={`w-4 h-4 flex-shrink-0 ${invoice.excludeFromGoal ? 'text-slate-400' : 'text-[#27bea5]'}`} />
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Meta del Negocio</span>
+                      <span className="block text-xs font-bold text-[#1c2938] truncate">
+                        {invoice.excludeFromGoal
+                          ? 'No cuenta en la meta'
+                          : invoice.goalDate
+                          ? `Cuenta el ${new Date(`${invoice.goalDate}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' })}`
+                          : `Cuenta en mes de emisión (${new Date(invoice.date).toLocaleDateString('es-ES', { month: 'short', year: 'numeric' })})`}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingGoalDate(prev => !prev)}
+                    className="text-[11px] font-bold text-[#27bea5] hover:text-[#1c2938] px-2 py-1 rounded-lg hover:bg-white transition-colors flex-shrink-0"
+                  >
+                    {isEditingGoalDate ? 'Cerrar' : 'Cambiar'}
+                  </button>
+                </div>
+
+                {isEditingGoalDate && (
+                  <div className="space-y-2.5 pt-2 border-t border-slate-200/70 animate-in fade-in">
+                    <div className="grid grid-cols-3 gap-1">
+                      {([
+                        { id: 'DEFAULT', label: 'Emisión' },
+                        { id: 'CUSTOM_DATE', label: 'Otra fecha' },
+                        { id: 'EXCLUDE', label: 'No contar' },
+                      ] as const).map(opt => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setTempGoalMode(opt.id)}
+                          className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition-all ${
+                            tempGoalMode === opt.id
+                              ? 'bg-[#1c2938] text-white border-[#1c2938]'
+                              : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    {tempGoalMode === 'CUSTOM_DATE' && (
+                      <input
+                        type="date"
+                        value={tempGoalDate}
+                        onChange={(e) => setTempGoalDate(e.target.value)}
+                        className="w-full p-2 rounded-xl border border-[#27bea5]/40 bg-white text-xs font-bold text-[#1c2938] outline-none"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleSaveGoalAttribution}
+                      className="w-full py-2 rounded-xl bg-[#27bea5] hover:bg-[#20a08a] text-white text-xs font-bold transition-colors"
+                    >
+                      Aplicar a Meta
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
                <button 

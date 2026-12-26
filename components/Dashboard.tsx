@@ -30,7 +30,7 @@ import {
    Handshake
 } from 'lucide-react';
 import { Invoice, AppView, UserProfile, BusinessLine, Partner, CatalogItem } from '../types';
-import { computeSalesChannelAnalytics } from '../services/salesChannelsService';
+import { computeSalesChannelAnalytics, getInvoiceGoalDate } from '../services/salesChannelsService';
 import GoalSimulatorPanel from './GoalSimulatorPanel';
 
 interface DashboardProps {
@@ -163,10 +163,10 @@ const Dashboard: React.FC<DashboardProps> = ({
       // UPDATED: Count ALL invoices for the month (Total Volume), regardless of status
       // The user requested "sumado de los montos de todas las facturas".
       const thisMonthInvoices = recentInvoices.filter(inv => {
-         const d = new Date(inv.date);
-         return d.getMonth() === currentMonth &&
-            d.getFullYear() === currentYear &&
-            inv.type === 'Invoice'; // Include ALL invoices (Drafts, Rejected, Paid, etc.)
+         if (inv.type !== 'Invoice') return false;
+         const d = getInvoiceGoalDate(inv);
+         if (!d) return false;
+         return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
       });
 
       const monthlyRevenue = thisMonthInvoices.reduce((acc, curr) => acc + curr.total, 0);
@@ -200,15 +200,17 @@ const Dashboard: React.FC<DashboardProps> = ({
       const currentQuarter = Math.floor(currentMonth / 3);
       const quarterRevenue = recentInvoices
          .filter(inv => {
-            const d = new Date(inv.date);
-            return d.getFullYear() === currentYear && Math.floor(d.getMonth() / 3) === currentQuarter && inv.type === 'Invoice' && inv.status !== 'Borrador' && inv.status !== 'Rechazada';
+            if (inv.type !== 'Invoice' || inv.status === 'Borrador' || inv.status === 'Rechazada') return false;
+            const d = getInvoiceGoalDate(inv);
+            return !!d && d.getFullYear() === currentYear && Math.floor(d.getMonth() / 3) === currentQuarter;
          })
          .reduce((acc, curr) => acc + curr.total, 0);
 
       const yearRevenue = recentInvoices
          .filter(inv => {
-            const d = new Date(inv.date);
-            return d.getFullYear() === currentYear && inv.type === 'Invoice' && inv.status !== 'Borrador' && inv.status !== 'Rechazada';
+            if (inv.type !== 'Invoice' || inv.status === 'Borrador' || inv.status === 'Rechazada') return false;
+            const d = getInvoiceGoalDate(inv);
+            return !!d && d.getFullYear() === currentYear;
          })
          .reduce((acc, curr) => acc + curr.total, 0);
 

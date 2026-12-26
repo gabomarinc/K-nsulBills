@@ -365,6 +365,10 @@ export interface Invoice {
   partnerId?: string;
   partnerName?: string;
   partnerCommissionOverride?: number;
+
+  // Optional Goal Attribution (when a sale counts toward Business Goals)
+  goalDate?: string;         // YYYY-MM-DD override for which month/quarter/year goal this sale counts toward
+  excludeFromGoal?: boolean; // If true, excluded from goal progress
 }
 
 export interface ParsedInvoiceData {

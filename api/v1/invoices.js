@@ -262,7 +262,9 @@ export default async function handler(req, res) {
         businessLineName: body.businessLineName || body.business_line_name || undefined,
         partnerId: body.partnerId || body.partner_id || undefined,
         partnerName: body.partnerName || body.partner_name || undefined,
-        partnerCommissionOverride: body.partnerCommissionOverride !== undefined ? parseFloat(body.partnerCommissionOverride) : undefined
+        partnerCommissionOverride: body.partnerCommissionOverride !== undefined ? parseFloat(body.partnerCommissionOverride) : undefined,
+        goalDate: body.goalDate || body.goal_date || undefined,
+        excludeFromGoal: body.excludeFromGoal !== undefined ? Boolean(body.excludeFromGoal) : undefined
       };
 
       const query = `

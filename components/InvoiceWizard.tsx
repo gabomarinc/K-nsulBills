@@ -4,7 +4,7 @@ import {
   Mic, Send, Sparkles, Check, ArrowLeft, Edit2, Loader2,
   FileText, FileBadge, Calendar, User, Search, Plus, Trash2,
   ShoppingBag, Calculator, ChevronDown, Building2, Eye, Wallet,
-  Coins, Lock, AlertTriangle, Settings, Save, Archive, Percent, DollarSign, BrainCircuit, Scissors, X, Layers, Handshake
+  Coins, Lock, AlertTriangle, Settings, Save, Archive, Percent, DollarSign, BrainCircuit, Scissors, X, Layers, Handshake, Target
 } from 'lucide-react';
 import { 
   Invoice, ParsedInvoiceData, UserProfile, InvoiceItem, InvoiceStatus, CatalogItem,
@@ -53,6 +53,14 @@ const InvoiceWizard: React.FC<InvoiceWizardProps> = ({
 
   const [selectedBusinessLineId, setSelectedBusinessLineId] = useState<string>(initialData?.businessLineId || '');
   const [selectedPartnerId, setSelectedPartnerId] = useState<string>(initialData?.partnerId || '');
+  const [goalAttributionMode, setGoalAttributionMode] = useState<'DEFAULT' | 'CUSTOM_DATE' | 'EXCLUDE'>(() => {
+    if (initialData?.excludeFromGoal) return 'EXCLUDE';
+    if (initialData?.goalDate) return 'CUSTOM_DATE';
+    return 'DEFAULT';
+  });
+  const [customGoalDate, setCustomGoalDate] = useState<string>(
+    initialData?.goalDate || new Date().toISOString().split('T')[0]
+  );
 
   // Prioritize passed items, fallback to user profile legacy array
   const availableServices = catalogItems || currentUser.defaultServices || [];
@@ -395,6 +403,8 @@ const InvoiceWizard: React.FC<InvoiceWizardProps> = ({
       businessLineName: salesChannelsEnabled && selectedLineObj ? selectedLineObj.name : undefined,
       partnerId: salesChannelsEnabled && selectedPartnerId ? selectedPartnerId : undefined,
       partnerName: salesChannelsEnabled && selectedPartnerObj ? selectedPartnerObj.name : undefined,
+      goalDate: docType === 'Invoice' && goalAttributionMode === 'CUSTOM_DATE' && customGoalDate ? customGoalDate : undefined,
+      excludeFromGoal: docType === 'Invoice' && goalAttributionMode === 'EXCLUDE' ? true : undefined,
     };
 
     setGeneratedId(newId);
@@ -704,6 +714,54 @@ const InvoiceWizard: React.FC<InvoiceWizardProps> = ({
                 <label className="block text-xs font-bold text-slate-500 mb-1">Notas / Comentarios</label>
                 <textarea value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} placeholder="Notas visibles en la factura..." className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50 outline-none text-sm h-20 resize-none" />
               </div>
+
+              {/* OPTIONAL GOAL ATTRIBUTION (Only for Invoices) */}
+              {docType === 'Invoice' && (
+                <div className="mt-4 pt-4 border-t border-slate-100 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
+                      <Target className="w-3.5 h-3.5 text-[#27bea5]" /> ¿Cómo cuenta para tu Meta?
+                    </label>
+                    <span className="text-[10px] text-slate-400 font-medium">Opcional</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {([
+                      { id: 'DEFAULT', label: 'Mes actual' },
+                      { id: 'CUSTOM_DATE', label: 'Otra fecha' },
+                      { id: 'EXCLUDE', label: 'No contar' },
+                    ] as const).map(opt => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setGoalAttributionMode(opt.id)}
+                        className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition-all ${
+                          goalAttributionMode === opt.id
+                            ? 'bg-[#1c2938] text-white border-[#1c2938]'
+                            : 'bg-slate-50 text-slate-500 border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  {goalAttributionMode === 'CUSTOM_DATE' && (
+                    <div className="flex items-center gap-2 pt-1 animate-in fade-in">
+                      <span className="text-xs text-slate-500 whitespace-nowrap">Contar en:</span>
+                      <input
+                        type="date"
+                        value={customGoalDate}
+                        onChange={(e) => setCustomGoalDate(e.target.value)}
+                        className="flex-1 p-2 rounded-xl border border-[#27bea5]/40 bg-[#27bea5]/5 text-xs font-bold text-[#1c2938] outline-none"
+                      />
+                    </div>
+                  )}
+                  {goalAttributionMode === 'EXCLUDE' && (
+                    <p className="text-[11px] text-slate-400">
+                      Esta factura se registrará normalmente, pero no sumará al progreso de tu meta.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {salesChannelsEnabled && (businessLines.length > 0 || partners.length > 0) && (
                 <div className="mt-5 pt-5 border-t border-slate-100 space-y-3">

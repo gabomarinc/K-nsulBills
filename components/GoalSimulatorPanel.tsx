@@ -20,6 +20,7 @@ import {
   Invoice,
   UserProfile,
 } from '../types';
+import { getInvoiceGoalDate } from '../services/salesChannelsService';
 
 interface GoalSimulatorPanelProps {
   currentUser: UserProfile;
@@ -181,8 +182,8 @@ const GoalSimulatorPanel: React.FC<GoalSimulatorPanelProps> = ({
     let yearRev = 0;
 
     validInvoices.forEach((inv) => {
-      const d = new Date(inv.date);
-      if (Number.isNaN(d.getTime()) || d.getFullYear() !== currentYear) return;
+      const d = getInvoiceGoalDate(inv);
+      if (!d || d.getFullYear() !== currentYear) return;
       const amt = Number(inv.total) || 0;
       yearRev += amt;
       if (Math.floor(d.getMonth() / 3) === currentQuarter) quarterRev += amt;
