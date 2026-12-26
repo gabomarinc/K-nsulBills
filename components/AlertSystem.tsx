@@ -13,7 +13,7 @@ interface Toast {
 
 interface ConfirmOptions {
   title: string;
-  message: string;
+  message: ReactNode;
   confirmText?: string;
   cancelText?: string;
   type?: 'danger' | 'info';
@@ -129,10 +129,16 @@ export const AlertProvider: React.FC<{ children: ReactNode }> = ({ children }) =
                    {confirmDialog.options.type === 'danger' ? <Trash2 className="w-10 h-10" /> : <Info className="w-10 h-10" />}
                 </div>
                 
-                <h3 className="text-2xl font-bold text-[#1c2938] mb-2">{confirmDialog.options.title}</h3>
-                <p className="text-slate-500 mb-8 leading-relaxed">
-                  {confirmDialog.options.message}
-                </p>
+                <h3 className="text-2xl font-bold text-[#1c2938] mb-3">{confirmDialog.options.title}</h3>
+                {typeof confirmDialog.options.message === 'string' ? (
+                  <p className="text-slate-500 mb-8 leading-relaxed whitespace-pre-line">
+                    {confirmDialog.options.message}
+                  </p>
+                ) : (
+                  <div className="text-slate-600 text-sm mb-8 leading-relaxed w-full text-left">
+                    {confirmDialog.options.message}
+                  </div>
+                )}
 
                 <div className="flex gap-4 w-full">
                    <button 

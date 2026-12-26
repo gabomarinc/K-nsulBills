@@ -52,11 +52,30 @@ const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ currentUser, 
     if (!isSalesChannelsEnabled) {
       const confirmed = await alertSystem.confirm({
         title: '¿Activar Líneas de Negocio y Partners?',
-        message:
-          'Al activar este módulo y guardar los cambios:\n\n' +
-          '• Se inicializarán nuevas tablas en la base de datos (Líneas de Negocio y Partners) y se habilitará la clasificación en tu Catálogo.\n' +
-          '• Se agregarán nuevos elementos en la interfaz: panel de distribución en Inicio, submenú Partners en Clientes, Líneas de Negocio en Catálogo y la pestaña Ventas en Reportes.\n\n' +
-          'Podrás desactivarlo cuando quieras sin perder tus datos. Recuerda pulsar "Guardar Cambios" para aplicarlo.',
+        message: (
+          <div className="space-y-4">
+            <p className="text-slate-500 text-center">
+              Al activar este módulo y guardar los cambios ocurrirá lo siguiente:
+            </p>
+            <ul className="space-y-2.5 bg-slate-50 p-4 rounded-2xl border border-slate-100 text-slate-600 text-sm">
+              <li className="flex items-start gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#27bea5] mt-2 flex-shrink-0" />
+                <span>
+                  <strong className="text-[#1c2938]">Base de datos:</strong> se crearán las tablas de Líneas de Negocio y Partners, y se habilitará la clasificación en tu Catálogo.
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#27bea5] mt-2 flex-shrink-0" />
+                <span>
+                  <strong className="text-[#1c2938]">Nuevas secciones:</strong> panel de distribución en Inicio, submenú Partners en Clientes, Líneas en Catálogo y la pestaña Ventas en Reportes.
+                </span>
+              </li>
+            </ul>
+            <p className="text-xs text-slate-400 text-center">
+              Podrás desactivarlo cuando quieras sin perder tus datos. Recuerda pulsar <strong className="text-[#1c2938]">Guardar Cambios</strong> para aplicarlo.
+            </p>
+          </div>
+        ),
         confirmText: 'Sí, Activar Módulo',
         cancelText: 'Cancelar',
         type: 'info',
@@ -80,9 +99,23 @@ const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ currentUser, 
     } else {
       const confirmed = await alertSystem.confirm({
         title: '¿Desactivar Líneas de Negocio y Partners?',
-        message:
-          'Al desactivar este módulo y guardar los cambios, se ocultarán las secciones de Partners, Líneas de Negocio y la pestaña de Ventas para mantener una interfaz más simple.\n\n' +
-          'Tus datos guardados en la base de datos no se eliminarán y volverán a aparecer si lo activas nuevamente.',
+        message: (
+          <div className="space-y-4">
+            <p className="text-slate-500 text-center">
+              Al desactivar este módulo y guardar los cambios:
+            </p>
+            <ul className="space-y-2.5 bg-slate-50 p-4 rounded-2xl border border-slate-100 text-slate-600 text-sm">
+              <li className="flex items-start gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-400 mt-2 flex-shrink-0" />
+                <span>Se ocultarán las secciones de Partners, Líneas de Negocio y la pestaña Ventas para mantener una interfaz más simple.</span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#27bea5] mt-2 flex-shrink-0" />
+                <span>Tus datos guardados no se eliminarán y volverán a aparecer si decides activarlo nuevamente.</span>
+              </li>
+            </ul>
+          </div>
+        ),
         confirmText: 'Sí, Desactivar',
         cancelText: 'Cancelar',
         type: 'danger',
@@ -1710,6 +1743,46 @@ const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({ currentUser, 
                         {copiedField === 'base_url' ? 'Copiado' : 'Copiar'}
                       </button>
                     </div>
+                  </div>
+
+                  {/* SALES CHANNELS & PARTNERS ENDPOINTS */}
+                  <div className="pt-4 border-t border-slate-100 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                        Endpoints de Líneas de Negocio, Partners y Ventas (Suite & API Key)
+                      </label>
+                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#27bea5]/10 text-[#27bea5]">
+                        GET / POST / PUT / DELETE
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2">
+                      {[
+                        { path: '/api/v1/business-lines', label: 'Líneas de Negocio', methods: 'GET · POST · PUT · DELETE' },
+                        { path: '/api/v1/partners', label: 'Partners y Simulador', methods: 'GET · POST · PUT · DELETE' },
+                        { path: '/api/v1/sales-channels', label: 'Tablero Ventas y Estado Módulo', methods: 'GET · PUT' },
+                      ].map((ep) => (
+                        <div key={ep.path} className="flex items-center justify-between gap-3 bg-slate-50 border border-slate-100 rounded-xl px-3.5 py-2.5">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#1c2938]">{ep.label}</p>
+                            <p className="text-[11px] font-mono text-slate-500 truncate">{`${window.location.origin}${ep.path}`}</p>
+                          </div>
+                          <div className="flex items-center gap-2 flex-shrink-0">
+                            <span className="hidden sm:inline text-[10px] font-bold text-slate-400">{ep.methods}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(`${window.location.origin}${ep.path}`, ep.path)}
+                              className="p-1.5 hover:bg-slate-200 text-slate-500 rounded-lg transition-colors"
+                              title="Copiar URL"
+                            >
+                              {copiedField === ep.path ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      También puedes enviar <code className="text-slate-600">businessLineId</code> y <code className="text-slate-600">partnerId</code> en <code className="text-slate-600">/api/v1/invoices</code> y <code className="text-slate-600">/api/v1/catalog</code>. Compatible con API Key (<code className="text-slate-600">x-api-key</code>) y SSO de Kônsul Suite.
+                    </p>
                   </div>
                 </div>
               </div>

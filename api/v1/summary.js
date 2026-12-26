@@ -29,8 +29,22 @@ export default async function handler(req, res) {
       `SELECT COUNT(*) as cnt FROM prospects WHERE user_id = $1`,
       [userId]
     );
+    const userRes = await client.query(
+      `SELECT profile_data FROM users WHERE id = $1`,
+      [userId]
+    ).catch(() => ({ rows: [] }));
+    const linesRes = await client.query(
+      `SELECT COUNT(*) as cnt FROM business_lines WHERE user_id = $1`,
+      [userId]
+    ).catch(() => ({ rows: [{ cnt: '0' }] }));
+    const partnersRes = await client.query(
+      `SELECT COUNT(*) as cnt FROM partners WHERE user_id = $1`,
+      [userId]
+    ).catch(() => ({ rows: [{ cnt: '0' }] }));
 
     await client.end();
+
+    const salesChannelsEnabled = Boolean(userRes.rows[0]?.profile_data?.businessModules?.salesChannelsEnabled);
 
     const docs = invoicesRes.rows.map(r => r.data || r);
 
@@ -71,8 +85,11 @@ export default async function handler(req, res) {
           quotesCount: quotes.length,
           expensesCount: expenses.length,
           clientsCount: parseInt(clientsRes.rows[0]?.cnt || '0', 10),
-          prospectsCount: parseInt(prospectsRes.rows[0]?.cnt || '0', 10)
-        }
+          prospectsCount: parseInt(prospectsRes.rows[0]?.cnt || '0', 10),
+          businessLinesCount: parseInt(linesRes.rows[0]?.cnt || '0', 10),
+          partnersCount: parseInt(partnersRes.rows[0]?.cnt || '0', 10)
+        },
+        salesChannelsEnabled
       }
     });
   } catch (error) {

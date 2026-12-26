@@ -87,9 +87,12 @@ Cada endpoint en `/api/v1/` sigue este patrón sin excepción:
 | PUT | `/api/v1/invoices` | Actualiza una factura existente |
 | GET | `/api/v1/clients` | Lista clientes/prospectos |
 | POST | `/api/v1/clients` | Crea un cliente o prospecto |
-| GET | `/api/v1/catalog` | Lista productos/servicios del catálogo |
-| POST | `/api/v1/catalog` | Agrega un item al catálogo |
-| GET | `/api/v1/summary` | Métricas: total facturado, pendiente, pagado |
+| GET | `/api/v1/catalog` | Lista productos/servicios del catálogo (soporta `?businessLineId=`) |
+| POST / PUT | `/api/v1/catalog` | Crea o actualiza un item del catálogo (soporta `businessLineId`) |
+| GET / POST / PUT / DELETE | `/api/v1/business-lines` | CRUD completo de líneas de negocio (`?includeItems=true`) |
+| GET / POST / PUT / DELETE | `/api/v1/partners` | CRUD completo de partners y acuerdos mixtos (`action: "simulate"`) |
+| GET / PUT | `/api/v1/sales-channels` | Analítica de ventas por línea/partner (`?period=MONTH\|YEAR\|ALL`) y activación del módulo |
+| GET | `/api/v1/summary` | Métricas: total facturado, pendiente, pagado y estado de canales de venta |
 | POST | `/api/v1/leadshub` | Webhook de LeadsHUB para sincronizar leads |
 
 ### 2.6 Autenticación: cómo usar la API

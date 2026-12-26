@@ -35,7 +35,7 @@ export default async function handler(req, res) {
 
     // --- GET /api/v1/invoices ---
     if (req.method === 'GET') {
-      const { status, type, clientName, search, id } = req.query;
+      const { status, type, clientName, search, id, businessLineId, partnerId } = req.query;
 
       if (id) {
         const { rows } = await client.query(
@@ -65,6 +65,16 @@ export default async function handler(req, res) {
       if (clientName || search) {
         params.push(`%${clientName || search}%`);
         queryStr += ` AND client_name ILIKE $${params.length}`;
+      }
+
+      if (businessLineId) {
+        params.push(businessLineId);
+        queryStr += ` AND data->>'businessLineId' = $${params.length}`;
+      }
+
+      if (partnerId) {
+        params.push(partnerId);
+        queryStr += ` AND data->>'partnerId' = $${params.length}`;
       }
 
       queryStr += ` ORDER BY created_at DESC LIMIT 100`;
@@ -247,7 +257,12 @@ export default async function handler(req, res) {
           isRecurrent: true,
           frequency: body.frequency || 'MONTHLY',
           totalCycles: body.totalCycles || 12
-        } : undefined)
+        } : undefined),
+        businessLineId: body.businessLineId || body.business_line_id || undefined,
+        businessLineName: body.businessLineName || body.business_line_name || undefined,
+        partnerId: body.partnerId || body.partner_id || undefined,
+        partnerName: body.partnerName || body.partner_name || undefined,
+        partnerCommissionOverride: body.partnerCommissionOverride !== undefined ? parseFloat(body.partnerCommissionOverride) : undefined
       };
 
       const query = `
@@ -296,14 +311,14 @@ export default async function handler(req, res) {
         }).catch(err => console.error(`Error triggering ${triggerName}:`, err));
       };
 
-      const docUrl = invoiceData.receiptUrl || `https://bills.konsul.digital/api/v1/invoices?id=${invoiceId}`;
+      const docUrl = invoiceData.receiptUrl || `https://bills.konsul.digital/api/v1/invoices?id=${id}`;
       const fullDocData = {
-        'ID de Factura / Documento': invoiceId,
+        'ID de Factura / Documento': id,
         'Tipo de Documento': type === 'Quote' ? 'Cotización' : type === 'Expense' ? 'Gasto' : 'Factura',
         'Nombre del Cliente': clientName,
         'Email del Cliente': clientEmailStr,
         'Teléfono del Cliente': body.clientPhone || '',
-        'RUC / Cédula del Cliente': clientTaxId || '',
+        'RUC / Cédula del Cliente': invoiceData.clientTaxId || '',
         'Dirección del Cliente': body.clientAddress || '',
         'Monto Total': totalStr,
         'Moneda': invoiceData.currency || 'USD',
@@ -312,8 +327,10 @@ export default async function handler(req, res) {
         'Fecha de Creación': docDate,
         'Fecha de Vencimiento': invoiceData.dueDate || '',
         'Notas del Documento': invoiceData.notes || '',
+        'Línea de Negocio': invoiceData.businessLineName || invoiceData.businessLineId || '',
+        'Partner': invoiceData.partnerName || invoiceData.partnerId || '',
         'Documento Adjunto (URL / PDF)': docUrl,
-        'Enlace de Factura en Bills': `https://bills.konsul.digital?invoiceId=${invoiceId}`
+        'Enlace de Factura en Bills': `https://bills.konsul.digital?invoiceId=${id}`
       };
 
       triggerCall('Documento Creado (Factura/Cotización)', fullDocData);

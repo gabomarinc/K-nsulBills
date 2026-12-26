@@ -1227,6 +1227,8 @@ export const saveInvoiceToDb = async (invoice: Invoice): Promise<boolean> => {
         'Fecha de Creación': docDate,
         'Fecha de Vencimiento': invoice.dueDate || '',
         'Notas del Documento': invoice.notes || '',
+        'Línea de Negocio': invoice.businessLineName || invoice.businessLineId || '',
+        'Partner': invoice.partnerName || invoice.partnerId || '',
         'Documento Adjunto (URL / PDF)': docUrl,
         'Enlace de Factura en Bills': `https://bills.konsul.digital?invoiceId=${invoice.id}`
       };
