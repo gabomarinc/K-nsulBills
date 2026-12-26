@@ -1140,25 +1140,6 @@ const AppContent: React.FC = () => {
     }
   };
 
-  // --- RENDER ---
-
-  if (isSessionLoading) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50">
-        <div className="w-16 h-16 border-4 border-slate-200 border-t-[#27bea5] rounded-full animate-spin mb-4"></div>
-        <p className="text-slate-400 font-medium animate-pulse">Recuperando tu oficina...</p>
-      </div>
-    );
-  }
-
-  if (!currentUser) {
-    return <LoginScreen />;
-  }
-
-  if (!currentUser.isOnboardingComplete) {
-    return <OnboardingWizard onComplete={handleOnboardingComplete} />;
-  }
-
   const monthlyGoalProgress = useMemo(() => {
     if (!currentUser) return undefined;
     const target = currentUser.goalConfig?.monthlyTarget || currentUser.hourlyRateConfig?.targetIncome || 0;
@@ -1184,6 +1165,25 @@ const AppContent: React.FC = () => {
       focusNote: currentUser.goalConfig?.focusNote,
     };
   }, [currentUser, invoices]);
+
+  // --- RENDER ---
+
+  if (isSessionLoading) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50">
+        <div className="w-16 h-16 border-4 border-slate-200 border-t-[#27bea5] rounded-full animate-spin mb-4"></div>
+        <p className="text-slate-400 font-medium animate-pulse">Recuperando tu oficina...</p>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return <LoginScreen />;
+  }
+
+  if (!currentUser.isOnboardingComplete) {
+    return <OnboardingWizard onComplete={handleOnboardingComplete} />;
+  }
 
   return (
     <Layout
