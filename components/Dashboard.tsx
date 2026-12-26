@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { Invoice, AppView, UserProfile, BusinessLine, Partner, CatalogItem } from '../types';
 import { computeSalesChannelAnalytics } from '../services/salesChannelsService';
+import GoalSimulatorPanel from './GoalSimulatorPanel';
 
 interface DashboardProps {
    recentInvoices: Invoice[];
@@ -44,6 +45,10 @@ interface DashboardProps {
    partners?: Partner[];
    catalogItems?: CatalogItem[];
    onOpenSalesReport?: () => void;
+   onUpdateProfile?: (updated: UserProfile) => Promise<void>;
+   onSaveBusinessLine?: (line: BusinessLine) => Promise<void>;
+   initialOpenGoalSimulator?: boolean;
+   onGoalSimulatorOpened?: () => void;
 }
 
 const Dashboard: React.FC<DashboardProps> = ({
@@ -57,12 +62,24 @@ const Dashboard: React.FC<DashboardProps> = ({
    businessLines = [],
    partners = [],
    catalogItems = [],
-   onOpenSalesReport
+   onOpenSalesReport,
+   onUpdateProfile,
+   onSaveBusinessLine,
+   initialOpenGoalSimulator = false,
+   onGoalSimulatorOpened
 }) => {
    const [activeTab, setActiveTab] = useState<'INVOICES' | 'QUOTES'>('INVOICES');
    const [isCobranzaMode, setIsCobranzaMode] = useState<boolean>(false);
    const [activeBucketId, setActiveBucketId] = useState<string | null>(null);
    const [channelPeriod, setChannelPeriod] = useState<'MONTH' | 'YEAR' | 'ALL'>('YEAR');
+   const [showGoalSimulator, setShowGoalSimulator] = useState<boolean>(initialOpenGoalSimulator);
+
+   React.useEffect(() => {
+      if (initialOpenGoalSimulator) {
+         setShowGoalSimulator(true);
+         if (onGoalSimulatorOpened) onGoalSimulatorOpened();
+      }
+   }, [initialOpenGoalSimulator]);
 
    const salesChannelsEnabled = !!currentUser.businessModules?.salesChannelsEnabled;
    const currencySymbol = currentUser.defaultCurrency === 'EUR' ? '€' : '$';
@@ -174,9 +191,31 @@ const Dashboard: React.FC<DashboardProps> = ({
       // Active Clients
       const uniqueClients = new Set(recentInvoices.map(i => i.clientName)).size;
 
-      // Growth calculation (Mock vs previous month or based on target)
-      const monthlyTarget = currentUser.hourlyRateConfig?.targetIncome || 0;
+      // Growth calculation (GoalConfig prioritized over legacy hourlyRateConfig)
+      const monthlyTarget = currentUser.goalConfig?.monthlyTarget || currentUser.hourlyRateConfig?.targetIncome || 0;
+      const quarterlyTarget = currentUser.goalConfig?.quarterlyTarget || monthlyTarget * 3;
+      const annualTarget = currentUser.goalConfig?.annualTarget || monthlyTarget * 12;
       const progressPercent = monthlyTarget > 0 ? (monthlyRevenue / monthlyTarget) * 100 : 0;
+
+      const currentQuarter = Math.floor(currentMonth / 3);
+      const quarterRevenue = recentInvoices
+         .filter(inv => {
+            const d = new Date(inv.date);
+            return d.getFullYear() === currentYear && Math.floor(d.getMonth() / 3) === currentQuarter && inv.type === 'Invoice' && inv.status !== 'Borrador' && inv.status !== 'Rechazada';
+         })
+         .reduce((acc, curr) => acc + curr.total, 0);
+
+      const yearRevenue = recentInvoices
+         .filter(inv => {
+            const d = new Date(inv.date);
+            return d.getFullYear() === currentYear && inv.type === 'Invoice' && inv.status !== 'Borrador' && inv.status !== 'Rechazada';
+         })
+         .reduce((acc, curr) => acc + curr.total, 0);
+
+      const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+      const remainingDays = Math.max(1, daysInMonth - now.getDate() + 1);
+      const remainingToTarget = Math.max(0, monthlyTarget - monthlyRevenue);
+      const dailyNeeded = remainingToTarget / remainingDays;
 
       // --- DETAILED BREAKDOWN ---
       const invoiceStats = {
@@ -200,17 +239,23 @@ const Dashboard: React.FC<DashboardProps> = ({
 
       return {
          monthlyRevenue,
+         quarterRevenue,
+         yearRevenue,
          pendingAmount,
          pipelineAmount, // New KPI
          quotesCount,
          quotesAmount,
          uniqueClients,
          monthlyTarget,
+         quarterlyTarget,
+         annualTarget,
+         remainingToTarget,
+         dailyNeeded,
          progressPercent,
          invoiceStats,
          quoteStats
       };
-   }, [recentInvoices, currentUser.hourlyRateConfig]);
+   }, [recentInvoices, currentUser.hourlyRateConfig, currentUser.goalConfig]);
 
    const getStatusColor = (status: string) => {
       switch (status) {
@@ -369,21 +414,52 @@ const Dashboard: React.FC<DashboardProps> = ({
                   </p>
                </div>
 
-               {/* Offline Status */}
-               {isOffline && (
-                  <div className="bg-amber-50 border border-amber-100 px-6 py-3 rounded-2xl flex items-center gap-4 animate-in slide-in-from-right shadow-sm">
-                     <div className="bg-amber-100 p-2 rounded-xl text-amber-600">
-                        <WifiOff className="w-5 h-5" />
+               {/* Header Actions: Goal Simulator Toggle + Offline Status */}
+               <div className="flex flex-wrap items-center gap-3">
+                  {onUpdateProfile && (
+                     <button
+                        type="button"
+                        onClick={() => setShowGoalSimulator(prev => !prev)}
+                        className={`px-5 py-3 rounded-2xl font-bold text-sm transition-all flex items-center gap-2.5 shadow-sm border ${
+                           showGoalSimulator
+                              ? 'bg-[#1c2938] text-white border-[#1c2938] shadow-lg'
+                              : 'bg-white text-[#1c2938] border-slate-200 hover:border-[#27bea5] hover:text-[#27bea5]'
+                        }`}
+                     >
+                        <Target className={`w-4 h-4 ${showGoalSimulator ? 'text-[#27bea5]' : ''}`} />
+                        <span>{showGoalSimulator ? 'Ocultar Metas' : stats.monthlyTarget > 0 ? 'Simulador de Metas' : 'Definir Meta'}</span>
+                     </button>
+                  )}
+
+                  {isOffline && (
+                     <div className="bg-amber-50 border border-amber-100 px-6 py-3 rounded-2xl flex items-center gap-4 animate-in slide-in-from-right shadow-sm">
+                        <div className="bg-amber-100 p-2 rounded-xl text-amber-600">
+                           <WifiOff className="w-5 h-5" />
+                        </div>
+                        <div>
+                           <p className="font-bold text-[#1c2938] text-sm">Modo Búnker Activo</p>
+                           <p className="text-xs text-slate-500">
+                              {pendingCount > 0 ? `${pendingCount} cambios guardados en bóveda local.` : 'Tus datos están seguros offline.'}
+                           </p>
+                        </div>
                      </div>
-                     <div>
-                        <p className="font-bold text-[#1c2938] text-sm">Modo Búnker Activo</p>
-                        <p className="text-xs text-slate-500">
-                           {pendingCount > 0 ? `${pendingCount} cambios guardados en bóveda local.` : 'Tus datos están seguros offline.'}
-                        </p>
-                     </div>
-                  </div>
-               )}
+                  )}
+               </div>
             </div>
+
+            {/* COLLAPSIBLE GOAL SIMULATOR (Same visual signature as Simulador de Costos) */}
+            {showGoalSimulator && onUpdateProfile && (
+               <GoalSimulatorPanel
+                  currentUser={currentUser}
+                  invoices={recentInvoices}
+                  businessLines={businessLines}
+                  salesChannelsEnabled={salesChannelsEnabled}
+                  currencySymbol={currencySymbol}
+                  onUpdateProfile={onUpdateProfile}
+                  onSaveBusinessLine={onSaveBusinessLine}
+                  onClose={() => setShowGoalSimulator(false)}
+               />
+            )}
 
             {/* 2. BENTO GRID HERO SECTION */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 h-auto lg:h-96">
@@ -439,9 +515,19 @@ const Dashboard: React.FC<DashboardProps> = ({
                            </div>
                            {/* Tick marks or labels */}
                            {stats.monthlyTarget > 0 && (
-                              <div className="flex justify-between mt-3 text-sm font-medium text-slate-400">
-                                 <span>$0</span>
-                                 <span className="text-slate-300">Meta: ${stats.monthlyTarget.toLocaleString()}</span>
+                              <div className="flex flex-wrap items-center justify-between gap-2 mt-3 text-xs sm:text-sm font-medium text-slate-400">
+                                 <span>
+                                    {stats.progressPercent >= 100
+                                       ? '¡Objetivo mensual cumplido!'
+                                       : `Faltan ${currencySymbol}${Math.round(stats.remainingToTarget).toLocaleString()} (${currencySymbol}${Math.round(stats.dailyNeeded).toLocaleString()}/día)`}
+                                 </span>
+                                 <button
+                                    type="button"
+                                    onClick={() => setShowGoalSimulator(true)}
+                                    className="text-slate-300 hover:text-[#27bea5] transition-colors font-bold"
+                                 >
+                                    Meta: {currencySymbol}{stats.monthlyTarget.toLocaleString()} · Anual: {currencySymbol}{stats.annualTarget.toLocaleString()}
+                                 </button>
                               </div>
                            )}
                         </div>
@@ -450,10 +536,10 @@ const Dashboard: React.FC<DashboardProps> = ({
                         {stats.monthlyTarget <= 0 && (
                            <div className="mt-4">
                               <button
-                                 onClick={() => onNavigate && onNavigate(AppView.EXPENSES)}
+                                 onClick={() => setShowGoalSimulator(true)}
                                  className="text-sm text-[#27bea5] font-bold hover:text-white hover:underline transition-colors flex items-center gap-1"
                               >
-                                 + Definir Meta Mensual para visualizar progreso
+                                 + Definir Meta (Mensual, Trimestral o Anual) para visualizar progreso
                               </button>
                            </div>
                         )}

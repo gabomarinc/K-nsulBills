@@ -45,6 +45,7 @@ export default async function handler(req, res) {
     await client.end();
 
     const salesChannelsEnabled = Boolean(userRes.rows[0]?.profile_data?.businessModules?.salesChannelsEnabled);
+    const goalConfig = userRes.rows[0]?.profile_data?.goalConfig || null;
 
     const docs = invoicesRes.rows.map(r => r.data || r);
 
@@ -89,7 +90,8 @@ export default async function handler(req, res) {
           businessLinesCount: parseInt(linesRes.rows[0]?.cnt || '0', 10),
           partnersCount: parseInt(partnersRes.rows[0]?.cnt || '0', 10)
         },
-        salesChannelsEnabled
+        salesChannelsEnabled,
+        goalConfig
       }
     });
   } catch (error) {

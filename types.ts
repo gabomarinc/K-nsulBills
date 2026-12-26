@@ -58,6 +58,18 @@ export interface DbProvider {
   notes?: string;
 }
 
+export type GoalPeriodMode = 'MONTHLY' | 'QUARTERLY' | 'ANNUAL' | 'MIXED';
+
+export interface BusinessGoalConfig {
+  periodMode: GoalPeriodMode;
+  monthlyTarget: number;
+  quarterlyTarget: number;
+  annualTarget: number;
+  year?: number;
+  focusNote?: string;
+  updatedAt?: string;
+}
+
 export interface BusinessModulesConfig {
   salesChannelsEnabled: boolean;
   salesChannelsActivatedAt?: string;
@@ -240,6 +252,9 @@ export interface UserProfile {
 
   // Optional SaaS Modules
   businessModules?: BusinessModulesConfig;
+
+  // Business Goals (Annual / Quarterly / Monthly / Mixed)
+  goalConfig?: BusinessGoalConfig;
 }
 
 export interface AccountantTask {

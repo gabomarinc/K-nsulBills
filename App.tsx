@@ -94,6 +94,7 @@ const AppContent: React.FC = () => {
   const [businessLines, setBusinessLines] = useState<BusinessLine[]>([]);
   const [partners, setPartners] = useState<Partner[]>([]);
   const [reportsInitialTab, setReportsInitialTab] = useState<'OVERVIEW' | 'SALES' | 'DOCUMENTS' | 'CLIENTS' | 'FISCAL'>('OVERVIEW');
+  const [openGoalSimulatorRequested, setOpenGoalSimulatorRequested] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [selectedClientName, setSelectedClientName] = useState<string | null>(null);
   const [documentToEdit, setDocumentToEdit] = useState<Invoice | null>(null);
@@ -1158,6 +1159,32 @@ const AppContent: React.FC = () => {
     return <OnboardingWizard onComplete={handleOnboardingComplete} />;
   }
 
+  const monthlyGoalProgress = useMemo(() => {
+    if (!currentUser) return undefined;
+    const target = currentUser.goalConfig?.monthlyTarget || currentUser.hourlyRateConfig?.targetIncome || 0;
+    if (target <= 0) return undefined;
+    const now = new Date();
+    const current = invoices
+      .filter(inv => {
+        const d = new Date(inv.date);
+        return (
+          inv.type === 'Invoice' &&
+          inv.status !== 'Borrador' &&
+          inv.status !== 'Rechazada' &&
+          inv.status !== 'Incobrable' &&
+          d.getMonth() === now.getMonth() &&
+          d.getFullYear() === now.getFullYear()
+        );
+      })
+      .reduce((acc, curr) => acc + (Number(curr.total) || 0), 0);
+    return {
+      current,
+      target,
+      percent: (current / target) * 100,
+      focusNote: currentUser.goalConfig?.focusNote,
+    };
+  }, [currentUser, invoices]);
+
   return (
     <Layout
       activeView={activeView}
@@ -1169,6 +1196,11 @@ const AppContent: React.FC = () => {
       pendingInvoicesCount={invoices.filter(i => i.status === 'PendingSync').length}
       onLogout={handleLogout}
       breadcrumbs={breadcrumbs}
+      monthlyGoalProgress={monthlyGoalProgress}
+      onOpenGoalSimulator={() => {
+        setOpenGoalSimulatorRequested(true);
+        handleNavigate(AppView.DASHBOARD);
+      }}
     >
       {activeView === AppView.DASHBOARD && (
         <Dashboard
@@ -1186,6 +1218,10 @@ const AppContent: React.FC = () => {
             setReportsInitialTab('SALES');
             handleNavigate(AppView.REPORTS);
           }}
+          onUpdateProfile={handleUpdateProfile}
+          onSaveBusinessLine={handleSaveBusinessLine}
+          initialOpenGoalSimulator={openGoalSimulatorRequested}
+          onGoalSimulatorOpened={() => setOpenGoalSimulatorRequested(false)}
         />
       )}
 

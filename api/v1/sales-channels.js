@@ -54,14 +54,13 @@ export default async function handler(req, res) {
     await client.connect();
     const userId = req.body?.userId || req.query.userId || auth.userId;
 
-    // --- PUT / POST /api/v1/sales-channels (Toggle module on/off via API) ---
+    // --- PUT / POST /api/v1/sales-channels (Toggle module or update goalConfig via API) ---
     if (req.method === 'PUT' || req.method === 'POST') {
       const body = req.body || {};
-      if (body.salesChannelsEnabled === undefined) {
+      if (body.salesChannelsEnabled === undefined && body.goalConfig === undefined) {
         await client.end();
-        return res.status(400).json({ success: false, error: 'salesChannelsEnabled (boolean) is required' });
+        return res.status(400).json({ success: false, error: 'salesChannelsEnabled or goalConfig is required' });
       }
-      const enabled = Boolean(body.salesChannelsEnabled);
 
       const userRes = await client.query(`SELECT profile_data FROM users WHERE id = $1`, [userId]);
       if (userRes.rows.length === 0) {
@@ -70,6 +69,10 @@ export default async function handler(req, res) {
       }
 
       const profileData = userRes.rows[0].profile_data || {};
+      const enabled = body.salesChannelsEnabled !== undefined
+        ? Boolean(body.salesChannelsEnabled)
+        : Boolean(profileData.businessModules?.salesChannelsEnabled);
+
       const updatedProfileData = {
         ...profileData,
         businessModules: {
@@ -79,11 +82,17 @@ export default async function handler(req, res) {
             ? (profileData.businessModules?.salesChannelsActivatedAt || new Date().toISOString())
             : profileData.businessModules?.salesChannelsActivatedAt,
         },
+        ...(body.goalConfig !== undefined ? {
+          goalConfig: {
+            ...body.goalConfig,
+            updatedAt: new Date().toISOString(),
+          }
+        } : {}),
       };
 
       await client.query(`UPDATE users SET profile_data = $1 WHERE id = $2`, [JSON.stringify(updatedProfileData), userId]);
 
-      if (enabled) {
+      if (body.salesChannelsEnabled === true) {
         await client.query(`
           CREATE TABLE IF NOT EXISTS business_lines (
             id TEXT PRIMARY KEY,
@@ -123,8 +132,11 @@ export default async function handler(req, res) {
       await client.end();
       return res.status(200).json({
         success: true,
-        message: enabled ? 'Módulo Líneas de Negocio y Partners activado' : 'Módulo Líneas de Negocio y Partners desactivado',
-        data: updatedProfileData.businessModules,
+        message: 'Configuración actualizada correctamente',
+        data: {
+          businessModules: updatedProfileData.businessModules,
+          goalConfig: updatedProfileData.goalConfig || null,
+        },
       });
     }
 
@@ -143,6 +155,7 @@ export default async function handler(req, res) {
       await client.end();
 
       const salesChannelsEnabled = Boolean(userRes.rows[0]?.profile_data?.businessModules?.salesChannelsEnabled);
+      const goalConfig = userRes.rows[0]?.profile_data?.goalConfig || null;
 
       const businessLines = linesRes.rows.map((r) => ({
         id: r.id,
@@ -267,6 +280,7 @@ export default async function handler(req, res) {
         success: true,
         data: {
           salesChannelsEnabled,
+          goalConfig,
           period,
           totals: {
             totalGross,

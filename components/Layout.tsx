@@ -16,7 +16,8 @@ import {
   Calculator,
   Calendar,
   Handshake,
-  ChevronDown
+  ChevronDown,
+  Target
 } from 'lucide-react';
 import { AppView, ProfileType, UserProfile, AccountantTask, BreadcrumbItem } from '../types';
 import SupportWidget from './SupportWidget';
@@ -34,6 +35,8 @@ interface LayoutProps {
   pendingInvoicesCount: number;
   onLogout?: () => void;
   breadcrumbs?: BreadcrumbItem[];
+  monthlyGoalProgress?: { current: number; target: number; percent: number; focusNote?: string };
+  onOpenGoalSimulator?: () => void;
 }
 
 const Layout: React.FC<LayoutProps> = ({
@@ -46,7 +49,9 @@ const Layout: React.FC<LayoutProps> = ({
   onToggleOffline,
   pendingInvoicesCount,
   onLogout,
-  breadcrumbs
+  breadcrumbs,
+  monthlyGoalProgress,
+  onOpenGoalSimulator
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const salesChannelsEnabled = !!currentProfile.businessModules?.salesChannelsEnabled;
@@ -243,6 +248,52 @@ const Layout: React.FC<LayoutProps> = ({
 
         {/* Profile & Footer */}
         <div className="p-4 border-t border-slate-50 space-y-3">
+
+          {/* PERSISTENT GOAL REMINDER WIDGET */}
+          {monthlyGoalProgress && monthlyGoalProgress.target > 0 && (
+            <button
+              type="button"
+              onClick={onOpenGoalSimulator}
+              title={`Meta del mes: ${Math.round(monthlyGoalProgress.percent)}% (${monthlyGoalProgress.current.toLocaleString()} / ${monthlyGoalProgress.target.toLocaleString()})`}
+              className={`w-full text-left rounded-2xl border border-[#27bea5]/25 bg-gradient-to-br from-[#1c2938] to-slate-800 text-white transition-all hover:shadow-md hover:-translate-y-0.5 ${
+                isCollapsed ? 'p-2.5 flex flex-col items-center justify-center gap-1' : 'p-3.5 space-y-2'
+              }`}
+            >
+              {isCollapsed ? (
+                <>
+                  <Target className="w-4 h-4 text-[#27bea5]" />
+                  <span className="text-[10px] font-black text-[#27bea5]">
+                    {Math.min(999, Math.round(monthlyGoalProgress.percent))}%
+                  </span>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                      <Target className="w-3.5 h-3.5 text-[#27bea5]" /> Meta del Mes
+                    </span>
+                    <span className="text-xs font-black text-[#27bea5]">
+                      {Math.round(monthlyGoalProgress.percent)}%
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#27bea5] rounded-full transition-all duration-500"
+                      style={{ width: `${Math.min(100, monthlyGoalProgress.percent)}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-slate-300">
+                    <span className="font-bold text-white">
+                      {currentProfile.defaultCurrency === 'EUR' ? '€' : '$'}{Math.round(monthlyGoalProgress.current).toLocaleString()}
+                    </span>
+                    <span>
+                      de {currentProfile.defaultCurrency === 'EUR' ? '€' : '$'}{Math.round(monthlyGoalProgress.target).toLocaleString()}
+                    </span>
+                  </div>
+                </>
+              )}
+            </button>
+          )}
 
           <div className={`w-full flex items-center ${isCollapsed ? 'justify-center' : 'justify-start'} gap-3 p-2 rounded-xl border border-slate-100 bg-slate-50/50`}>
             <div className="w-9 h-9 rounded-full bg-white text-slate-500 flex items-center justify-center flex-shrink-0 shadow-sm">
