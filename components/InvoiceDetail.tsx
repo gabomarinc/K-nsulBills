@@ -12,6 +12,7 @@ import { sendEmail, generateDocumentHtml, getEmailStatus } from '../services/res
 import { useAlert } from './AlertSystem';
 import DocumentTemplate from './DocumentTemplate';
 import { getSafeYappyCheckoutUrl, createYappyV2Checkout } from '../services/yappyService';
+import { toDateInputValue } from '../services/salesChannelsService';
 
 declare global {
   namespace JSX {
@@ -42,12 +43,12 @@ const InvoiceDetail: React.FC<InvoiceDetailProps> = ({ invoice, issuer, onBack, 
     return 'DEFAULT';
   });
   const [tempGoalDate, setTempGoalDate] = useState<string>(
-    invoice.goalDate || (invoice.date ? invoice.date.split('T')[0] : new Date().toISOString().split('T')[0])
+    toDateInputValue(invoice.goalDate || invoice.date)
   );
 
   useEffect(() => {
     setTempGoalMode(invoice.excludeFromGoal ? 'EXCLUDE' : invoice.goalDate ? 'CUSTOM_DATE' : 'DEFAULT');
-    setTempGoalDate(invoice.goalDate || (invoice.date ? invoice.date.split('T')[0] : new Date().toISOString().split('T')[0]));
+    setTempGoalDate(toDateInputValue(invoice.goalDate || invoice.date));
   }, [invoice.id, invoice.goalDate, invoice.excludeFromGoal, invoice.date]);
 
   const handleSaveGoalAttribution = () => {

@@ -1,14 +1,28 @@
 import { BusinessLine, CatalogItem, Invoice, Partner } from '../types';
 
 /**
+ * Safely formats a Date, ISO string, or timestamp into YYYY-MM-DD without throwing.
+ */
+export const toDateInputValue = (value?: string | Date | number | null): string => {
+  if (!value) return new Date().toISOString().split('T')[0];
+  if (typeof value === 'string') {
+    return value.includes('T') ? value.split('T')[0] : value.slice(0, 10);
+  }
+  const d = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(d.getTime()) ? new Date().toISOString().split('T')[0] : d.toISOString().split('T')[0];
+};
+
+/**
  * Returns the effective Date on which an invoice counts toward business goals,
  * or null if explicitly excluded from goals (excludeFromGoal === true).
  */
 export const getInvoiceGoalDate = (invoice: Invoice): Date | null => {
   if (invoice.excludeFromGoal) return null;
-  const raw = invoice.goalDate || invoice.date;
+  const raw: unknown = invoice.goalDate || invoice.date;
   if (!raw) return null;
-  const normalized = raw.length === 10 ? `${raw}T12:00:00` : raw;
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw;
+  const str = String(raw);
+  const normalized = str.length === 10 ? `${str}T12:00:00` : str;
   const d = new Date(normalized);
   return Number.isNaN(d.getTime()) ? null : d;
 };

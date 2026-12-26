@@ -11,7 +11,7 @@ import {
   RecurrenceFrequency, InvoiceRecurrence, PaymentRecord, BusinessLine, Partner
 } from '../types';
 import { parseInvoiceRequest, getDiscountRecommendation, AI_ERROR_BLOCKED } from '../services/geminiService';
-import { calculateInvoicePartnerImpact, formatPartnerDealSummary } from '../services/salesChannelsService';
+import { calculateInvoicePartnerImpact, formatPartnerDealSummary, toDateInputValue } from '../services/salesChannelsService';
 
 interface InvoiceWizardProps {
   currentUser: UserProfile;
@@ -59,7 +59,7 @@ const InvoiceWizard: React.FC<InvoiceWizardProps> = ({
     return 'DEFAULT';
   });
   const [customGoalDate, setCustomGoalDate] = useState<string>(
-    initialData?.goalDate || new Date().toISOString().split('T')[0]
+    toDateInputValue(initialData?.goalDate)
   );
 
   // Prioritize passed items, fallback to user profile legacy array
