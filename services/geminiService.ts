@@ -4,8 +4,8 @@ import { CatalogItem, FinancialAnalysisResult, DeepDiveReport, ParsedInvoiceData
 
 export const AI_ERROR_BLOCKED = 'AI_BLOCKED_MISSING_KEYS';
 export const AI_ERROR_INVALID_KEY = 'AI_INVALID_API_KEY';
-const GEMINI_MODEL_ID = 'gemini-2.5-flash';
-const GEMINI_VISION_MODEL_ID = 'gemini-2.5-flash';
+const GEMINI_MODEL_ID = 'gemini-3.5-flash-lite';
+const GEMINI_VISION_MODEL_ID = 'gemini-3.5-flash-lite';
 const OPENAI_MODEL_ID = 'gpt-4o-mini';
 const TIMEOUT_MS = 25000; // 25 seconds timeout
 
