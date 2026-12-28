@@ -23,7 +23,7 @@ import {
   UserProfile,
 } from '../types';
 import { computeGoalProjections } from '../services/salesChannelsService';
-import { generateGoalProjectionAnalysis, GoalAiPlan } from '../services/geminiService';
+import { generateGoalProjectionAnalysis, GoalAiPlan, AI_ERROR_INVALID_KEY } from '../services/geminiService';
 import GoalSimulatorPanel from './GoalSimulatorPanel';
 import { useAlert } from './AlertSystem';
 
@@ -137,16 +137,27 @@ ${linesText || 'Sin líneas configuradas'}
     setIsGeneratingAi(true);
     try {
       if (hasAiAccess) {
-        const res = await generateGoalProjectionAnalysis(buildAiContext(), currentUser.apiKeys);
-        if (res) {
-          setAiPlan(res);
-          return res;
+        try {
+          const res = await generateGoalProjectionAnalysis(buildAiContext(), currentUser.apiKeys);
+          if (res) {
+            setAiPlan(res);
+            alert.addToast('success', 'Análisis IA Listo', 'Plan estratégico generado con tus datos reales.');
+            return res;
+          }
+        } catch (err: any) {
+          if (err?.message === AI_ERROR_INVALID_KEY) {
+            alert.addToast(
+              'warning',
+              'API Key de IA inválida',
+              'Tu clave de Gemini/OpenAI fue rechazada. Revísala en Ajustes → Inteligencia Artificial. Se usó el análisis automático.'
+            );
+          }
         }
       }
       const fallback = buildFallbackPlan();
       setAiPlan(fallback);
       if (!hasAiAccess) {
-        alert.addToast('info', 'Plan Calculado', 'Se generó el análisis estratégico con tus métricas reales (configura tu API Key IA para insights avanzados).');
+        alert.addToast('info', 'Plan Calculado', 'Se generó el análisis estratégico con tus métricas reales (configura tu API Key IA en Ajustes para insights avanzados).');
       }
       return fallback;
     } finally {

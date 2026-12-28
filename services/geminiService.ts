@@ -3,14 +3,44 @@ import { GoogleGenAI, Type, Schema, GenerateContentResponse } from "@google/gena
 import { CatalogItem, FinancialAnalysisResult, DeepDiveReport, ParsedInvoiceData, PriceAnalysisResult, UserProfile } from "../types";
 
 export const AI_ERROR_BLOCKED = 'AI_BLOCKED_MISSING_KEYS';
-const GEMINI_MODEL_ID = 'gemini-1.5-flash';
-const GEMINI_VISION_MODEL_ID = 'gemini-1.5-flash';
+export const AI_ERROR_INVALID_KEY = 'AI_INVALID_API_KEY';
+const GEMINI_MODEL_ID = 'gemini-2.5-flash';
+const GEMINI_VISION_MODEL_ID = 'gemini-2.5-flash';
+const OPENAI_MODEL_ID = 'gpt-4o-mini';
 const TIMEOUT_MS = 25000; // 25 seconds timeout
 
 export interface AiKeys {
     gemini?: string;
     openai?: string;
 }
+
+const isInvalidKeyError = (err: any): boolean => {
+    const msg = String(err?.message || err || '');
+    return msg.includes('API_KEY_INVALID') || msg.includes('API key not valid') || msg.includes('401') || msg.includes('Incorrect API key');
+};
+
+const callOpenAiChat = async (apiKey: string, prompt: string, jsonMode: boolean = false): Promise<string> => {
+    const res = await withTimeout(fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey.trim()}`
+        },
+        body: JSON.stringify({
+            model: OPENAI_MODEL_ID,
+            messages: [{ role: 'user', content: prompt }],
+            ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+            temperature: 0.4
+        })
+    }));
+
+    if (!res.ok) {
+        const errBody = await res.text();
+        throw new Error(`OpenAI Error (${res.status}): ${errBody}`);
+    }
+    const data = await res.json();
+    return data?.choices?.[0]?.message?.content?.trim() || '';
+};
 
 // --- UTILS ---
 
@@ -228,16 +258,35 @@ export const generateEmailTemplate = async (tone: 'Formal' | 'Casual', keys?: Ai
 // --- APP FEATURES (Strict Mode Continued) ---
 
 export const testAiConnection = async (provider: 'gemini' | 'openai', key: string): Promise<{ success: boolean; error?: string }> => {
+    const trimmed = key?.trim();
+    if (!trimmed) return { success: false, error: 'La API Key está vacía.' };
+
     if (provider === 'gemini') {
         try {
-            const ai = new GoogleGenAI({ apiKey: key.trim() });
-            await withTimeout(ai.models.generateContent({ model: GEMINI_MODEL_ID, contents: "Hi" }), 5000);
+            const ai = new GoogleGenAI({ apiKey: trimmed });
+            await withTimeout(ai.models.generateContent({ model: GEMINI_MODEL_ID, contents: "Hi" }), 8000);
             return { success: true };
         } catch (e: any) { 
             return { success: false, error: e?.message || String(e) }; 
         }
     }
-    return { success: true };
+
+    if (provider === 'openai') {
+        try {
+            const res = await withTimeout(fetch('https://api.openai.com/v1/models', {
+                headers: { 'Authorization': `Bearer ${trimmed}` }
+            }), 8000);
+            if (!res.ok) {
+                const txt = await res.text();
+                return { success: false, error: `OpenAI (${res.status}): ${txt.slice(0, 140)}` };
+            }
+            return { success: true };
+        } catch (e: any) {
+            return { success: false, error: e?.message || String(e) };
+        }
+    }
+
+    return { success: false, error: 'Proveedor no soportado.' };
 };
 
 export const generateFinancialAnalysis = async (summary: string, keys?: AiKeys): Promise<FinancialAnalysisResult | null> => {
@@ -504,42 +553,71 @@ export const generateGoalProjectionAnalysis = async (
     contextSummary: string,
     keys?: AiKeys
 ): Promise<GoalAiPlan | null> => {
-    try {
-        const ai = getAiClient(keys, false);
-        const schema: Schema = {
-            type: Type.OBJECT,
-            properties: {
-                executiveSummary: { type: Type.STRING },
-                statusVerdict: { type: Type.STRING },
-                actionPlan: { type: Type.ARRAY, items: { type: Type.STRING } },
-                projectionNote: { type: Type.STRING },
-            },
-            required: ['executiveSummary', 'statusVerdict', 'actionPlan', 'projectionNote'],
-        };
-
-        const response: GenerateContentResponse = await withTimeout(ai.models.generateContent({
-            model: GEMINI_MODEL_ID,
-            contents: `Eres un Director Comercial y CFO experto en negocios de servicios y SaaS en Latinoamérica.
+    const prompt = `Eres un Director Comercial y CFO experto en negocios de servicios y SaaS en Latinoamérica.
 
 DATOS REALES DE METAS Y PROYECCIÓN DEL NEGOCIO:
 ${contextSummary}
 
 TU TAREA:
-1. executiveSummary: Resumen ejecutivo claro y directo (2-3 frases) evaluando qué tan cerca está de sus metas y cómo influye su ticket promedio.
-2. statusVerdict: Veredicto corto de 3-6 palabras (ej: "Ritmo sólido hacia la meta", "Requiere acelerar cierre comercial", "Meta encaminada con holgura").
-3. actionPlan: Exactamente 4 pasos concretos y accionables (incluyendo foco en líneas de negocio o cantidad de ventas necesarias si aplica).
-4. projectionNote: Proyección realista de cierre de período basada en el ritmo actual (1-2 frases).
+Devuelve un JSON válido con exactamente estas claves:
+1. "executiveSummary": Resumen ejecutivo claro y directo (2-3 frases) evaluando qué tan cerca está de sus metas y cómo influye su ticket promedio.
+2. "statusVerdict": Veredicto corto de 3-6 palabras (ej: "Ritmo sólido hacia la meta", "Requiere acelerar cierre comercial", "Meta encaminada con holgura").
+3. "actionPlan": Arreglo de exactamente 4 pasos concretos y accionables (incluyendo foco en líneas de negocio o cantidad de ventas necesarias si aplica).
+4. "projectionNote": Proyección realista de cierre de período basada en el ritmo actual (1-2 frases).
 
 REGLAS:
 - Idioma: Español claro, directo, sin markdown ni asteriscos.
-- Sé práctico y motivador pero realista con los números.`,
-            config: { responseMimeType: "application/json", responseSchema: schema },
-        }));
+- Sé práctico y motivador pero realista con los números.`;
 
-        const cleaned = cleanJson(response.text || "{}");
-        return JSON.parse(cleaned);
-    } catch (e) {
-        console.error("Goal AI Analysis Error:", e);
-        return null;
+    let lastError: any = null;
+
+    // 1. Try Gemini if configured
+    if (keys?.gemini?.trim()) {
+        try {
+            const ai = new GoogleGenAI({ apiKey: keys.gemini.trim() });
+            const schema: Schema = {
+                type: Type.OBJECT,
+                properties: {
+                    executiveSummary: { type: Type.STRING },
+                    statusVerdict: { type: Type.STRING },
+                    actionPlan: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    projectionNote: { type: Type.STRING },
+                },
+                required: ['executiveSummary', 'statusVerdict', 'actionPlan', 'projectionNote'],
+            };
+
+            const response: GenerateContentResponse = await withTimeout(ai.models.generateContent({
+                model: GEMINI_MODEL_ID,
+                contents: prompt,
+                config: { responseMimeType: "application/json", responseSchema: schema },
+            }));
+
+            const cleaned = cleanJson(response.text || "{}");
+            return JSON.parse(cleaned);
+        } catch (e) {
+            lastError = e;
+            console.error("Goal AI Analysis Error (Gemini):", e);
+        }
     }
+
+    // 2. Fallback to OpenAI if configured
+    if (keys?.openai?.trim()) {
+        try {
+            const raw = await callOpenAiChat(keys.openai.trim(), prompt, true);
+            const cleaned = cleanJson(raw || "{}");
+            const parsed = JSON.parse(cleaned);
+            if (parsed.executiveSummary && Array.isArray(parsed.actionPlan)) {
+                return parsed;
+            }
+        } catch (e) {
+            lastError = e;
+            console.error("Goal AI Analysis Error (OpenAI):", e);
+        }
+    }
+
+    if (lastError && isInvalidKeyError(lastError)) {
+        throw new Error(AI_ERROR_INVALID_KEY);
+    }
+
+    return null;
 };
