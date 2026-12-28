@@ -21,6 +21,7 @@ export default async function handler(req, res) {
         user_id TEXT NOT NULL,
         name TEXT NOT NULL,
         description TEXT,
+        importance TEXT,
         color TEXT DEFAULT '#27bea5',
         monthly_goal NUMERIC,
         is_active BOOLEAN DEFAULT TRUE,
@@ -28,6 +29,7 @@ export default async function handler(req, res) {
         updated_at TIMESTAMP DEFAULT NOW()
       );
     `);
+    await client.query(`ALTER TABLE business_lines ADD COLUMN IF NOT EXISTS importance TEXT;`).catch(() => {});
 
     const userId = req.body?.userId || req.query.userId || auth.userId;
 
@@ -35,6 +37,7 @@ export default async function handler(req, res) {
       id: r.id,
       name: r.name,
       description: r.description || undefined,
+      importance: r.importance || undefined,
       color: r.color || '#27bea5',
       monthlyGoal: r.monthly_goal !== null && r.monthly_goal !== undefined ? parseFloat(r.monthly_goal) : undefined,
       isActive: r.is_active !== false,
@@ -125,6 +128,8 @@ export default async function handler(req, res) {
       const id = body.id || `bl_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
       const name = String(body.name).trim();
       const description = body.description || null;
+      const validImportance = ['CORE', 'HIGH', 'MEDIUM', 'LOW'];
+      const importance = validImportance.includes(body.importance) ? body.importance : null;
       const color = body.color || '#27bea5';
       const monthlyGoal = body.monthlyGoal !== undefined && body.monthlyGoal !== null && body.monthlyGoal !== ''
         ? parseFloat(body.monthlyGoal)
@@ -132,23 +137,24 @@ export default async function handler(req, res) {
       const isActive = body.isActive !== false;
 
       await client.query(
-        `INSERT INTO business_lines (id, user_id, name, description, color, monthly_goal, is_active, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+        `INSERT INTO business_lines (id, user_id, name, description, importance, color, monthly_goal, is_active, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
          ON CONFLICT (id) DO UPDATE SET
            name = EXCLUDED.name,
            description = EXCLUDED.description,
+           importance = EXCLUDED.importance,
            color = EXCLUDED.color,
            monthly_goal = EXCLUDED.monthly_goal,
            is_active = EXCLUDED.is_active,
            updated_at = NOW();`,
-        [id, userId, name, description, color, monthlyGoal, isActive]
+        [id, userId, name, description, importance, color, monthlyGoal, isActive]
       );
 
       await client.end();
       return res.status(201).json({
         success: true,
         message: 'Línea de negocio guardada',
-        data: { id, name, description: description || undefined, color, monthlyGoal: monthlyGoal ?? undefined, isActive },
+        data: { id, name, description: description || undefined, importance: importance || undefined, color, monthlyGoal: monthlyGoal ?? undefined, isActive },
       });
     }
 
@@ -173,6 +179,10 @@ export default async function handler(req, res) {
       const existing = rows[0];
       const name = body.name !== undefined ? String(body.name).trim() : existing.name;
       const description = body.description !== undefined ? body.description : existing.description;
+      const validImportance = ['CORE', 'HIGH', 'MEDIUM', 'LOW'];
+      const importance = body.importance !== undefined
+        ? (validImportance.includes(body.importance) ? body.importance : null)
+        : existing.importance;
       const color = body.color !== undefined ? body.color : existing.color;
       const monthlyGoal = body.monthlyGoal !== undefined
         ? (body.monthlyGoal === null || body.monthlyGoal === '' ? null : parseFloat(body.monthlyGoal))
@@ -181,16 +191,16 @@ export default async function handler(req, res) {
 
       await client.query(
         `UPDATE business_lines
-         SET name = $1, description = $2, color = $3, monthly_goal = $4, is_active = $5, updated_at = NOW()
-         WHERE id = $6 AND user_id = $7`,
-        [name, description, color, monthlyGoal, isActive, id, userId]
+         SET name = $1, description = $2, importance = $3, color = $4, monthly_goal = $5, is_active = $6, updated_at = NOW()
+         WHERE id = $7 AND user_id = $8`,
+        [name, description, importance, color, monthlyGoal, isActive, id, userId]
       );
 
       await client.end();
       return res.status(200).json({
         success: true,
         message: 'Línea de negocio actualizada',
-        data: { id, name, description: description || undefined, color, monthlyGoal: monthlyGoal !== null ? parseFloat(monthlyGoal) : undefined, isActive },
+        data: { id, name, description: description || undefined, importance: importance || undefined, color, monthlyGoal: monthlyGoal !== null ? parseFloat(monthlyGoal) : undefined, isActive },
       });
     }
 

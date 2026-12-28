@@ -7,9 +7,9 @@ import {
   AlignLeft, List, CalendarClock, Package, Check, Calculator, AlertCircle, Lock, Save,
   Layers, LayoutGrid, FolderKanban
 } from 'lucide-react';
-import { CatalogItem, PriceAnalysisResult, UserProfile, BusinessLine } from '../types';
+import { CatalogItem, PriceAnalysisResult, UserProfile, BusinessLine, BusinessLineImportance } from '../types';
 import { analyzePriceMarket, enhanceProductDescription, AI_ERROR_BLOCKED } from '../services/geminiService';
-import { BUSINESS_LINE_COLORS } from '../services/salesChannelsService';
+import { BUSINESS_LINE_COLORS, BUSINESS_LINE_IMPORTANCE_META } from '../services/salesChannelsService';
 import { useAlert } from './AlertSystem';
 
 interface CatalogDashboardProps {
@@ -92,6 +92,7 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({
     setLineForm({
       name: '',
       description: '',
+      importance: undefined,
       color: BUSINESS_LINE_COLORS[businessLines.length % BUSINESS_LINE_COLORS.length],
       monthlyGoal: undefined,
     });
@@ -114,6 +115,7 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({
             id: `bl_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
             name: lineForm.name.trim(),
             description: lineForm.description?.trim() || '',
+            importance: lineForm.importance || undefined,
             color: lineForm.color || BUSINESS_LINE_COLORS[0],
             monthlyGoal: lineForm.monthlyGoal ? Number(lineForm.monthlyGoal) : undefined,
             isActive: true,
@@ -395,25 +397,35 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({
             const lineItems = filteredItems.filter((i) => i.businessLineId === line.id);
             return (
               <div key={line.id} className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 px-2">
-                  <div className="flex items-center gap-3">
-                    <span className="w-3.5 h-3.5 rounded-full shadow-sm" style={{ backgroundColor: line.color }} />
-                    <h3 className="text-xl font-bold text-[#1c2938]">{line.name}</h3>
-                    <span className="text-xs font-bold text-slate-400 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                      {lineItems.length} {lineItems.length === 1 ? 'ítem' : 'ítems'}
-                    </span>
-                    {line.monthlyGoal && line.monthlyGoal > 0 && (
-                      <span className="text-xs font-semibold text-slate-500 bg-white border border-slate-200 px-2.5 py-0.5 rounded-full">
-                        Meta: ${line.monthlyGoal.toLocaleString()}/mes
+                <div className="space-y-1 px-2">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="w-3.5 h-3.5 rounded-full shadow-sm" style={{ backgroundColor: line.color }} />
+                      <h3 className="text-xl font-bold text-[#1c2938]">{line.name}</h3>
+                      {line.importance && (
+                        <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${BUSINESS_LINE_IMPORTANCE_META[line.importance].badgeClass}`}>
+                          {BUSINESS_LINE_IMPORTANCE_META[line.importance].shortLabel}
+                        </span>
+                      )}
+                      <span className="text-xs font-bold text-slate-400 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                        {lineItems.length} {lineItems.length === 1 ? 'ítem' : 'ítems'}
                       </span>
-                    )}
+                      {line.monthlyGoal && line.monthlyGoal > 0 && (
+                        <span className="text-xs font-semibold text-slate-500 bg-white border border-slate-200 px-2.5 py-0.5 rounded-full">
+                          Meta: ${line.monthlyGoal.toLocaleString()}/mes
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => handleAddNew(line.id)}
+                      className="text-xs font-bold text-[#27bea5] hover:text-[#1c2938] flex items-center gap-1 transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Agregar a {line.name}
+                    </button>
                   </div>
-                  <button
-                    onClick={() => handleAddNew(line.id)}
-                    className="text-xs font-bold text-[#27bea5] hover:text-[#1c2938] flex items-center gap-1 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Agregar a {line.name}
-                  </button>
+                  {line.description && (
+                    <p className="text-xs text-slate-500 pl-6 max-w-3xl leading-relaxed">{line.description}</p>
+                  )}
                 </div>
 
                 {lineItems.length > 0 ? (
@@ -906,7 +918,7 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({
               </button>
             </div>
 
-            <div className="p-7 space-y-5">
+            <div className="p-7 space-y-5 max-h-[70vh] overflow-y-auto custom-scrollbar">
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-400 uppercase tracking-wider">Nombre</label>
                 <input
@@ -919,13 +931,47 @@ const CatalogDashboard: React.FC<CatalogDashboardProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider">Descripción (Opcional)</label>
-                <input
+                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                  Descripción y Contexto Estratégico (Opcional)
+                </label>
+                <textarea
+                  rows={3}
                   value={lineForm.description || ''}
                   onChange={(e) => setLineForm({ ...lineForm, description: e.target.value })}
-                  placeholder="Breve resumen de esta línea"
-                  className="w-full p-3.5 bg-slate-50 border border-slate-100 rounded-xl focus:ring-2 focus:ring-[#27bea5] focus:bg-white outline-none text-sm text-slate-700"
+                  placeholder="Describe qué incluye esta línea, tipo de cliente ideal, margen o rol en el crecimiento de tu empresa. La IA usará este contexto en tus Metas."
+                  className="w-full p-3.5 bg-slate-50 border border-slate-100 rounded-xl focus:ring-2 focus:ring-[#27bea5] focus:bg-white outline-none text-sm text-slate-700 resize-none leading-relaxed"
                 />
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                    Nivel de Importancia para la Empresa
+                  </label>
+                  <span className="text-[10px] text-slate-400">Opcional · Usado por IA</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {([
+                    { id: undefined, label: 'Sin definir' },
+                    { id: 'CORE' as BusinessLineImportance, label: 'Estratégica (Core)' },
+                    { id: 'HIGH' as BusinessLineImportance, label: 'Alta' },
+                    { id: 'MEDIUM' as BusinessLineImportance, label: 'Media' },
+                    { id: 'LOW' as BusinessLineImportance, label: 'Complementaria' },
+                  ]).map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => setLineForm({ ...lineForm, importance: opt.id })}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all text-center ${
+                        lineForm.importance === opt.id
+                          ? 'bg-[#1c2938] text-white border-[#1c2938]'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="space-y-1.5">

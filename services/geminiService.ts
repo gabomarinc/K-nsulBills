@@ -567,6 +567,7 @@ Devuelve un JSON válido con exactamente estas claves:
 
 REGLAS:
 - Idioma: Español claro, directo, sin markdown ni asteriscos.
+- Si las líneas de negocio incluyen nivel de importancia (Estratégica/Principal, Alta, Media, Complementaria) o descripción estratégica, dales peso prioritario en el diagnóstico y en los 4 pasos del plan de acción.
 - Sé práctico y motivador pero realista con los números.`;
 
     let lastError: any = null;

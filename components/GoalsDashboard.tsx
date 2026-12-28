@@ -22,7 +22,7 @@ import {
   Partner,
   UserProfile,
 } from '../types';
-import { computeGoalProjections } from '../services/salesChannelsService';
+import { computeGoalProjections, BUSINESS_LINE_IMPORTANCE_META } from '../services/salesChannelsService';
 import { generateGoalProjectionAnalysis, GoalAiPlan, AI_ERROR_INVALID_KEY } from '../services/geminiService';
 import GoalSimulatorPanel from './GoalSimulatorPanel';
 import { useAlert } from './AlertSystem';
@@ -90,7 +90,13 @@ const GoalsDashboard: React.FC<GoalsDashboardProps> = ({
   const buildFallbackPlan = (): GoalAiPlan => {
     const onTrack = projection.monthProjected >= monthlyTarget;
     const linesWithGoals = projection.lineProjections.filter((l) => l.periodGoal > 0);
-    const topGapLine = [...linesWithGoals].sort((a, b) => b.remainingAmount - a.remainingAmount)[0];
+    // Prioritize lines marked CORE/HIGH importance first, then highest remaining gap
+    const topPriorityLine = [...linesWithGoals].sort((a, b) => {
+      const wa = a.importance ? BUSINESS_LINE_IMPORTANCE_META[a.importance].weight : 0;
+      const wb = b.importance ? BUSINESS_LINE_IMPORTANCE_META[b.importance].weight : 0;
+      if (wb !== wa) return wb - wa;
+      return b.remainingAmount - a.remainingAmount;
+    })[0];
 
     return {
       statusVerdict: onTrack ? 'Ritmo sólido hacia la meta' : 'Requiere acelerar cierre comercial',
@@ -100,8 +106,8 @@ const GoalsDashboard: React.FC<GoalsDashboardProps> = ({
         projection.globalSalesNeededMonth > 0
           ? `Enfócate en cerrar ${projection.globalSalesNeededMonth} ventas de ticket promedio (${currencySymbol}${projection.globalAvgTicket.toLocaleString()}) en los próximos ${projection.remainingDaysInMonth} días.`
           : 'Mantén el ritmo actual y adelanta cierres del próximo mes o trimestre.',
-        topGapLine
-          ? `Prioriza la línea "${topGapLine.name}": le faltan ${currencySymbol}${Math.round(topGapLine.remainingAmount).toLocaleString()} (~${topGapLine.salesNeededRemaining} ventas).`
+        topPriorityLine
+          ? `Prioriza la línea "${topPriorityLine.name}"${topPriorityLine.importance ? ` (importancia ${BUSINESS_LINE_IMPORTANCE_META[topPriorityLine.importance].shortLabel})` : ''}: le faltan ${currencySymbol}${Math.round(topPriorityLine.remainingAmount).toLocaleString()} (~${topPriorityLine.salesNeededRemaining} ventas).`
           : 'Define metas por línea de negocio en tu catálogo para enfocar tus esfuerzos comerciales.',
         'Da seguimiento inmediato a tus cotizaciones abiertas para acelerar el flujo de caja del período.',
         'Revisa semanalmente el avance desde la sección Metas para ajustar el ritmo antes de fin de mes.',
@@ -111,10 +117,11 @@ const GoalsDashboard: React.FC<GoalsDashboardProps> = ({
 
   const buildAiContext = () => {
     const linesText = projection.lineProjections
-      .map(
-        (l) =>
-          `- ${l.name}: Facturado ${currencySymbol}${Math.round(l.periodRevenue)}, Meta ${currencySymbol}${l.periodGoal}, Ticket Promedio ${currencySymbol}${l.avgTicket} (${l.ticketSource}), Ventas faltantes: ${l.salesNeededRemaining}`
-      )
+      .map((l) => {
+        const impLabel = l.importance ? BUSINESS_LINE_IMPORTANCE_META[l.importance].label : 'Sin prioridad definida';
+        const descPart = l.description ? ` | Descripción: ${l.description}` : '';
+        return `- ${l.name} [Importancia: ${impLabel}]: Facturado ${currencySymbol}${Math.round(l.periodRevenue)}, Meta ${currencySymbol}${l.periodGoal}, Ticket Promedio ${currencySymbol}${l.avgTicket} (${l.ticketSource}), Ventas faltantes: ${l.salesNeededRemaining}${descPart}`;
+      })
       .join('\n');
 
     return `
@@ -431,7 +438,19 @@ ${linesText || 'Sin líneas configuradas'}
                           <div className="flex items-center gap-2.5">
                             <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: line.color }} />
                             <div>
-                              <span className="font-bold text-[#1c2938] block">{line.name}</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-[#1c2938]">{line.name}</span>
+                                {line.importance && (
+                                  <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${BUSINESS_LINE_IMPORTANCE_META[line.importance].badgeClass}`}>
+                                    {BUSINESS_LINE_IMPORTANCE_META[line.importance].shortLabel}
+                                  </span>
+                                )}
+                              </div>
+                              {line.description && (
+                                <span className="block text-[11px] text-slate-400 line-clamp-1 max-w-xs mt-0.5">
+                                  {line.description}
+                                </span>
+                              )}
                               <div className="w-28 h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1">
                                 <div
                                   className="h-full rounded-full"
@@ -638,7 +657,21 @@ ${linesText || 'Sin líneas configuradas'}
                 <tbody>
                   {projection.lineProjections.map((l) => (
                     <tr key={l.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                      <td style={{ padding: '7px 8px', fontWeight: 700 }}>{l.name}</td>
+                      <td style={{ padding: '7px 8px', fontWeight: 700 }}>
+                        {l.name}
+                        {l.importance && (
+                          <span style={{
+                            marginLeft: '6px',
+                            fontSize: '8px',
+                            padding: '2px 6px',
+                            borderRadius: '999px',
+                            backgroundColor: BUSINESS_LINE_IMPORTANCE_META[l.importance].pdfBg,
+                            color: BUSINESS_LINE_IMPORTANCE_META[l.importance].pdfColor,
+                          }}>
+                            {BUSINESS_LINE_IMPORTANCE_META[l.importance].shortLabel}
+                          </span>
+                        )}
+                      </td>
                       <td style={{ padding: '7px 8px', textAlign: 'right' }}>{currencySymbol}{l.avgTicket.toLocaleString()}</td>
                       <td style={{ padding: '7px 8px', textAlign: 'right' }}>{currencySymbol}{Math.round(l.periodRevenue).toLocaleString()}</td>
                       <td style={{ padding: '7px 8px', textAlign: 'right', fontWeight: 700 }}>{currencySymbol}{l.periodGoal.toLocaleString()}</td>

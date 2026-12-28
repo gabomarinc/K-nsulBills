@@ -1454,6 +1454,7 @@ export const initializeSalesChannelsDb = async (userId: string): Promise<{ succe
         user_id TEXT NOT NULL,
         name TEXT NOT NULL,
         description TEXT,
+        importance TEXT,
         color TEXT DEFAULT '#27bea5',
         monthly_goal NUMERIC,
         is_active BOOLEAN DEFAULT TRUE,
@@ -1461,6 +1462,7 @@ export const initializeSalesChannelsDb = async (userId: string): Promise<{ succe
         updated_at TIMESTAMP DEFAULT NOW()
       );
     `);
+    await client.query(`ALTER TABLE business_lines ADD COLUMN IF NOT EXISTS importance TEXT;`).catch(() => {});
 
     await client.query(`
       CREATE TABLE IF NOT EXISTS partners (
@@ -1511,6 +1513,7 @@ export const fetchBusinessLinesFromDb = async (userId: string): Promise<Business
         user_id TEXT NOT NULL,
         name TEXT NOT NULL,
         description TEXT,
+        importance TEXT,
         color TEXT DEFAULT '#27bea5',
         monthly_goal NUMERIC,
         is_active BOOLEAN DEFAULT TRUE,
@@ -1518,6 +1521,9 @@ export const fetchBusinessLinesFromDb = async (userId: string): Promise<Business
         updated_at TIMESTAMP DEFAULT NOW()
       );
     `);
+    await client.query(`ALTER TABLE business_lines ADD COLUMN IF NOT EXISTS importance TEXT;`).catch(() => {});
+
+    await client.query(`ALTER TABLE business_lines ADD COLUMN IF NOT EXISTS importance TEXT;`).catch(() => {});
 
     const result = await client.query(
       'SELECT * FROM business_lines WHERE user_id = $1 ORDER BY created_at ASC',
@@ -1529,6 +1535,7 @@ export const fetchBusinessLinesFromDb = async (userId: string): Promise<Business
       id: row.id,
       name: row.name,
       description: row.description || undefined,
+      importance: row.importance || undefined,
       color: row.color || '#27bea5',
       monthlyGoal: row.monthly_goal !== null && row.monthly_goal !== undefined ? parseFloat(row.monthly_goal) : undefined,
       isActive: row.is_active !== false,
@@ -1552,6 +1559,7 @@ export const saveBusinessLineToDb = async (line: BusinessLine, userId: string): 
         user_id TEXT NOT NULL,
         name TEXT NOT NULL,
         description TEXT,
+        importance TEXT,
         color TEXT DEFAULT '#27bea5',
         monthly_goal NUMERIC,
         is_active BOOLEAN DEFAULT TRUE,
@@ -1559,13 +1567,17 @@ export const saveBusinessLineToDb = async (line: BusinessLine, userId: string): 
         updated_at TIMESTAMP DEFAULT NOW()
       );
     `);
+    await client.query(`ALTER TABLE business_lines ADD COLUMN IF NOT EXISTS importance TEXT;`).catch(() => {});
+
+    await client.query(`ALTER TABLE business_lines ADD COLUMN IF NOT EXISTS importance TEXT;`).catch(() => {});
 
     await client.query(
-      `INSERT INTO business_lines (id, user_id, name, description, color, monthly_goal, is_active, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+      `INSERT INTO business_lines (id, user_id, name, description, importance, color, monthly_goal, is_active, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
        ON CONFLICT (id) DO UPDATE SET
          name = EXCLUDED.name,
          description = EXCLUDED.description,
+         importance = EXCLUDED.importance,
          color = EXCLUDED.color,
          monthly_goal = EXCLUDED.monthly_goal,
          is_active = EXCLUDED.is_active,
@@ -1575,6 +1587,7 @@ export const saveBusinessLineToDb = async (line: BusinessLine, userId: string): 
         userId,
         line.name,
         line.description || null,
+        line.importance || null,
         line.color || '#27bea5',
         line.monthlyGoal !== undefined && line.monthlyGoal !== null ? line.monthlyGoal : null,
         line.isActive !== false,

@@ -1,4 +1,42 @@
-import { BusinessLine, CatalogItem, Invoice, Partner } from '../types';
+import { BusinessLine, BusinessLineImportance, CatalogItem, Invoice, Partner } from '../types';
+
+export const BUSINESS_LINE_IMPORTANCE_META: Record<
+  BusinessLineImportance,
+  { label: string; shortLabel: string; weight: number; badgeClass: string; pdfBg: string; pdfColor: string }
+> = {
+  CORE: {
+    label: 'Estratégica (Principal)',
+    shortLabel: 'Estratégica',
+    weight: 4,
+    badgeClass: 'bg-purple-50 text-purple-700 border-purple-200',
+    pdfBg: '#f3e8ff',
+    pdfColor: '#6b21a8',
+  },
+  HIGH: {
+    label: 'Alta',
+    shortLabel: 'Alta',
+    weight: 3,
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    pdfBg: '#ecfdf5',
+    pdfColor: '#047857',
+  },
+  MEDIUM: {
+    label: 'Media',
+    shortLabel: 'Media',
+    weight: 2,
+    badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
+    pdfBg: '#eff6ff',
+    pdfColor: '#1d4ed8',
+  },
+  LOW: {
+    label: 'Complementaria',
+    shortLabel: 'Complementaria',
+    weight: 1,
+    badgeClass: 'bg-slate-100 text-slate-500 border-slate-200',
+    pdfBg: '#f1f5f9',
+    pdfColor: '#64748b',
+  },
+};
 
 /**
  * Safely formats a Date, ISO string, or timestamp into YYYY-MM-DD without throwing.
@@ -429,6 +467,8 @@ export const computeSalesChannelAnalytics = (
 export interface BusinessLineGoalProjection {
   id: string;
   name: string;
+  description?: string;
+  importance?: BusinessLineImportance;
   color: string;
   historicalCount: number;
   avgTicket: number;
@@ -603,6 +643,8 @@ export const computeGoalProjections = (
     return {
       id: line.id,
       name: line.name,
+      description: line.description,
+      importance: line.importance,
       color: line.color || '#27bea5',
       historicalCount: hist.count,
       avgTicket: Math.round(avgTicket),
@@ -614,6 +656,14 @@ export const computeGoalProjections = (
       salesNeededForGoal,
       salesNeededRemaining,
     };
+  });
+
+  // Sort by importance weight (highest first) when defined, keeping original order otherwise
+  lineProjections.sort((a, b) => {
+    const wa = a.importance ? BUSINESS_LINE_IMPORTANCE_META[a.importance].weight : 0;
+    const wb = b.importance ? BUSINESS_LINE_IMPORTANCE_META[b.importance].weight : 0;
+    if (wb !== wa) return wb - wa;
+    return b.periodGoal - a.periodGoal;
   });
 
   return {

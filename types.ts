@@ -78,10 +78,13 @@ export interface BusinessModulesConfig {
   salesChannelsActivatedAt?: string;
 }
 
+export type BusinessLineImportance = 'CORE' | 'HIGH' | 'MEDIUM' | 'LOW';
+
 export interface BusinessLine {
   id: string;
   name: string;
   description?: string;
+  importance?: BusinessLineImportance;
   color: string;
   monthlyGoal?: number;
   isActive?: boolean;
