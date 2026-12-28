@@ -416,20 +416,16 @@ const Dashboard: React.FC<DashboardProps> = ({
                   </p>
                </div>
 
-               {/* Header Actions: Goal Simulator Toggle + Offline Status */}
+               {/* Header Actions: Quick link to Metas + Offline Status */}
                <div className="flex flex-wrap items-center gap-3">
-                  {onUpdateProfile && (
+                  {onNavigate && (
                      <button
                         type="button"
-                        onClick={() => setShowGoalSimulator(prev => !prev)}
-                        className={`px-5 py-3 rounded-2xl font-bold text-sm transition-all flex items-center gap-2.5 shadow-sm border ${
-                           showGoalSimulator
-                              ? 'bg-[#1c2938] text-white border-[#1c2938] shadow-lg'
-                              : 'bg-white text-[#1c2938] border-slate-200 hover:border-[#27bea5] hover:text-[#27bea5]'
-                        }`}
+                        onClick={() => onNavigate(AppView.GOALS)}
+                        className="px-5 py-3 rounded-2xl font-bold text-sm transition-all flex items-center gap-2.5 shadow-sm border bg-white text-[#1c2938] border-slate-200 hover:border-[#27bea5] hover:text-[#27bea5]"
                      >
-                        <Target className={`w-4 h-4 ${showGoalSimulator ? 'text-[#27bea5]' : ''}`} />
-                        <span>{showGoalSimulator ? 'Ocultar Metas' : stats.monthlyTarget > 0 ? 'Simulador de Metas' : 'Definir Meta'}</span>
+                        <Target className="w-4 h-4 text-[#27bea5]" />
+                        <span>{stats.monthlyTarget > 0 ? 'Ver Metas y Proyección' : 'Definir Meta'}</span>
                      </button>
                   )}
 
@@ -448,20 +444,6 @@ const Dashboard: React.FC<DashboardProps> = ({
                   )}
                </div>
             </div>
-
-            {/* COLLAPSIBLE GOAL SIMULATOR (Same visual signature as Simulador de Costos) */}
-            {showGoalSimulator && onUpdateProfile && (
-               <GoalSimulatorPanel
-                  currentUser={currentUser}
-                  invoices={recentInvoices}
-                  businessLines={businessLines}
-                  salesChannelsEnabled={salesChannelsEnabled}
-                  currencySymbol={currencySymbol}
-                  onUpdateProfile={onUpdateProfile}
-                  onSaveBusinessLine={onSaveBusinessLine}
-                  onClose={() => setShowGoalSimulator(false)}
-               />
-            )}
 
             {/* 2. BENTO GRID HERO SECTION */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 h-auto lg:h-96">
@@ -525,7 +507,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                                  </span>
                                  <button
                                     type="button"
-                                    onClick={() => setShowGoalSimulator(true)}
+                                    onClick={() => onNavigate && onNavigate(AppView.GOALS)}
                                     className="text-slate-300 hover:text-[#27bea5] transition-colors font-bold"
                                  >
                                     Meta: {currencySymbol}{stats.monthlyTarget.toLocaleString()} · Anual: {currencySymbol}{stats.annualTarget.toLocaleString()}
@@ -538,7 +520,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                         {stats.monthlyTarget <= 0 && (
                            <div className="mt-4">
                               <button
-                                 onClick={() => setShowGoalSimulator(true)}
+                                 onClick={() => onNavigate && onNavigate(AppView.GOALS)}
                                  className="text-sm text-[#27bea5] font-bold hover:text-white hover:underline transition-colors flex items-center gap-1"
                               >
                                  + Definir Meta (Mensual, Trimestral o Anual) para visualizar progreso

@@ -15,6 +15,7 @@ import ClientList from './components/ClientList';
 import PartnersDashboard from './components/PartnersDashboard';
 import ClientDetail from './components/ClientDetail';
 import ReportsDashboard from './components/ReportsDashboard';
+import GoalsDashboard from './components/GoalsDashboard';
 import UserProfileSettings from './components/UserProfileSettings';
 import CatalogDashboard from './components/CatalogDashboard';
 import ExpenseTracker from './components/ExpenseTracker';
@@ -64,6 +65,7 @@ const viewToPath: Record<string, string> = {
   [AppView.PARTNERS]: '/partners',
   [AppView.SETTINGS]: '/settings',
   [AppView.REPORTS]: '/reports',
+  [AppView.GOALS]: '/goals',
   [AppView.CATALOG]: '/catalog',
   [AppView.EXPENSES]: '/expenses',
   [AppView.AI_TASKS]: '/tasks',
@@ -255,6 +257,7 @@ const AppContent: React.FC = () => {
       [AppView.CLIENT_DETAIL]: 'Cliente',
       [AppView.SETTINGS]: 'Configuración',
       [AppView.REPORTS]: 'Reportes',
+      [AppView.GOALS]: 'Metas',
       [AppView.CATALOG]: 'Catálogo',
       [AppView.EXPENSES]: 'Gastos',
       [AppView.ACCOUNTANT_DASHBOARD]: 'Contador',
@@ -1141,29 +1144,50 @@ const AppContent: React.FC = () => {
     }
   };
 
-  const monthlyGoalProgress = useMemo(() => {
+  const goalSidebarData = useMemo(() => {
     if (!currentUser) return undefined;
-    const target = currentUser.goalConfig?.monthlyTarget || currentUser.hourlyRateConfig?.targetIncome || 0;
-    if (target <= 0) return undefined;
+    const monthlyTarget = currentUser.goalConfig?.monthlyTarget || currentUser.hourlyRateConfig?.targetIncome || 0;
+    const quarterlyTarget = currentUser.goalConfig?.quarterlyTarget || monthlyTarget * 3;
+    const annualTarget = currentUser.goalConfig?.annualTarget || monthlyTarget * 12;
+    if (monthlyTarget <= 0 && quarterlyTarget <= 0 && annualTarget <= 0) return undefined;
+
     const now = new Date();
-    const current = invoices
-      .filter(inv => {
-        if (
-          inv.type !== 'Invoice' ||
-          inv.status === 'Borrador' ||
-          inv.status === 'Rechazada' ||
-          inv.status === 'Incobrable'
-        ) {
-          return false;
-        }
-        const d = getInvoiceGoalDate(inv);
-        return !!d && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-      })
-      .reduce((acc, curr) => acc + (Number(curr.total) || 0), 0);
+    const currentMonth = now.getMonth();
+    const currentYear = now.getFullYear();
+    const currentQuarter = Math.floor(currentMonth / 3);
+    const quarterLabel = `Q${currentQuarter + 1}`;
+
+    let monthCurrent = 0;
+    let quarterCurrent = 0;
+    let yearCurrent = 0;
+
+    invoices.forEach(inv => {
+      if (
+        inv.type !== 'Invoice' ||
+        inv.status === 'Borrador' ||
+        inv.status === 'Rechazada' ||
+        inv.status === 'Incobrable'
+      ) return;
+      const d = getInvoiceGoalDate(inv);
+      if (!d || d.getFullYear() !== currentYear) return;
+      const amt = Number(inv.total) || 0;
+      yearCurrent += amt;
+      if (Math.floor(d.getMonth() / 3) === currentQuarter) quarterCurrent += amt;
+      if (d.getMonth() === currentMonth) monthCurrent += amt;
+    });
+
+    const configuredDisplay = currentUser.goalConfig?.sidebarDisplayPeriod || 'AUTO';
+    const displayMode =
+      configuredDisplay === 'AUTO'
+        ? (currentUser.goalConfig?.periodMode || 'MONTHLY')
+        : configuredDisplay;
+
     return {
-      current,
-      target,
-      percent: (current / target) * 100,
+      displayMode,
+      quarterLabel,
+      month: { current: monthCurrent, target: monthlyTarget, percent: monthlyTarget > 0 ? (monthCurrent / monthlyTarget) * 100 : 0 },
+      quarter: { current: quarterCurrent, target: quarterlyTarget, percent: quarterlyTarget > 0 ? (quarterCurrent / quarterlyTarget) * 100 : 0 },
+      year: { current: yearCurrent, target: annualTarget, percent: annualTarget > 0 ? (yearCurrent / annualTarget) * 100 : 0 },
       focusNote: currentUser.goalConfig?.focusNote,
     };
   }, [currentUser, invoices]);
@@ -1198,11 +1222,8 @@ const AppContent: React.FC = () => {
       pendingInvoicesCount={invoices.filter(i => i.status === 'PendingSync').length}
       onLogout={handleLogout}
       breadcrumbs={breadcrumbs}
-      monthlyGoalProgress={monthlyGoalProgress}
-      onOpenGoalSimulator={() => {
-        setOpenGoalSimulatorRequested(true);
-        handleNavigate(AppView.DASHBOARD);
-      }}
+      goalSidebarData={goalSidebarData}
+      onOpenGoalSimulator={() => handleNavigate(AppView.GOALS)}
     >
       {activeView === AppView.DASHBOARD && (
         <Dashboard
@@ -1444,6 +1465,20 @@ const AppContent: React.FC = () => {
           partners={partners}
           catalogItems={catalogItems}
           initialTab={reportsInitialTab}
+        />
+      )}
+
+      {activeView === AppView.GOALS && (
+        <GoalsDashboard
+          currentUser={currentUser}
+          invoices={invoices}
+          businessLines={businessLines}
+          partners={partners}
+          catalogItems={catalogItems}
+          currencySymbol={currentUser.defaultCurrency === 'EUR' ? '€' : '$'}
+          onUpdateProfile={handleUpdateProfile}
+          onSaveBusinessLine={handleSaveBusinessLine}
+          onNavigate={handleNavigate}
         />
       )}
 

@@ -492,3 +492,54 @@ export const generateTaxAdvisory = async (
         return null;
     }
 };
+
+export interface GoalAiPlan {
+    executiveSummary: string;
+    statusVerdict: string;
+    actionPlan: string[];
+    projectionNote: string;
+}
+
+export const generateGoalProjectionAnalysis = async (
+    contextSummary: string,
+    keys?: AiKeys
+): Promise<GoalAiPlan | null> => {
+    try {
+        const ai = getAiClient(keys, false);
+        const schema: Schema = {
+            type: Type.OBJECT,
+            properties: {
+                executiveSummary: { type: Type.STRING },
+                statusVerdict: { type: Type.STRING },
+                actionPlan: { type: Type.ARRAY, items: { type: Type.STRING } },
+                projectionNote: { type: Type.STRING },
+            },
+            required: ['executiveSummary', 'statusVerdict', 'actionPlan', 'projectionNote'],
+        };
+
+        const response: GenerateContentResponse = await withTimeout(ai.models.generateContent({
+            model: GEMINI_MODEL_ID,
+            contents: `Eres un Director Comercial y CFO experto en negocios de servicios y SaaS en Latinoamérica.
+
+DATOS REALES DE METAS Y PROYECCIÓN DEL NEGOCIO:
+${contextSummary}
+
+TU TAREA:
+1. executiveSummary: Resumen ejecutivo claro y directo (2-3 frases) evaluando qué tan cerca está de sus metas y cómo influye su ticket promedio.
+2. statusVerdict: Veredicto corto de 3-6 palabras (ej: "Ritmo sólido hacia la meta", "Requiere acelerar cierre comercial", "Meta encaminada con holgura").
+3. actionPlan: Exactamente 4 pasos concretos y accionables (incluyendo foco en líneas de negocio o cantidad de ventas necesarias si aplica).
+4. projectionNote: Proyección realista de cierre de período basada en el ritmo actual (1-2 frases).
+
+REGLAS:
+- Idioma: Español claro, directo, sin markdown ni asteriscos.
+- Sé práctico y motivador pero realista con los números.`,
+            config: { responseMimeType: "application/json", responseSchema: schema },
+        }));
+
+        const cleaned = cleanJson(response.text || "{}");
+        return JSON.parse(cleaned);
+    } catch (e) {
+        console.error("Goal AI Analysis Error:", e);
+        return null;
+    }
+};

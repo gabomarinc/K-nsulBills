@@ -17,7 +17,8 @@ import {
   Calendar,
   Handshake,
   ChevronDown,
-  Target
+  Target,
+  Edit2
 } from 'lucide-react';
 import { AppView, ProfileType, UserProfile, AccountantTask, BreadcrumbItem } from '../types';
 import SupportWidget from './SupportWidget';
@@ -35,7 +36,14 @@ interface LayoutProps {
   pendingInvoicesCount: number;
   onLogout?: () => void;
   breadcrumbs?: BreadcrumbItem[];
-  monthlyGoalProgress?: { current: number; target: number; percent: number; focusNote?: string };
+  goalSidebarData?: {
+    displayMode: 'MONTHLY' | 'QUARTERLY' | 'ANNUAL' | 'MIXED';
+    quarterLabel: string;
+    month: { current: number; target: number; percent: number };
+    quarter: { current: number; target: number; percent: number };
+    year: { current: number; target: number; percent: number };
+    focusNote?: string;
+  };
   onOpenGoalSimulator?: () => void;
 }
 
@@ -50,7 +58,7 @@ const Layout: React.FC<LayoutProps> = ({
   pendingInvoicesCount,
   onLogout,
   breadcrumbs,
-  monthlyGoalProgress,
+  goalSidebarData,
   onOpenGoalSimulator
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -208,6 +216,13 @@ const Layout: React.FC<LayoutProps> = ({
             onClick={() => onNavigate(AppView.REPORTS)}
           />
           <NavItem
+            icon={<Target size={24} />}
+            label="Metas"
+            isActive={activeView === AppView.GOALS}
+            isCollapsed={isCollapsed}
+            onClick={() => onNavigate(AppView.GOALS)}
+          />
+          <NavItem
             icon={<Settings size={24} />}
             label="Ajustes"
             isActive={activeView === AppView.SETTINGS}
@@ -249,51 +264,91 @@ const Layout: React.FC<LayoutProps> = ({
         {/* Profile & Footer */}
         <div className="p-4 border-t border-slate-50 space-y-3">
 
-          {/* PERSISTENT GOAL REMINDER WIDGET */}
-          {monthlyGoalProgress && monthlyGoalProgress.target > 0 && (
-            <button
-              type="button"
-              onClick={onOpenGoalSimulator}
-              title={`Meta del mes: ${Math.round(monthlyGoalProgress.percent)}% (${monthlyGoalProgress.current.toLocaleString()} / ${monthlyGoalProgress.target.toLocaleString()})`}
-              className={`w-full text-left rounded-2xl border border-[#27bea5]/25 bg-gradient-to-br from-[#1c2938] to-slate-800 text-white transition-all hover:shadow-md hover:-translate-y-0.5 ${
-                isCollapsed ? 'p-2.5 flex flex-col items-center justify-center gap-1' : 'p-3.5 space-y-2'
-              }`}
-            >
-              {isCollapsed ? (
-                <>
-                  <Target className="w-4 h-4 text-[#27bea5]" />
-                  <span className="text-[10px] font-black text-[#27bea5]">
-                    {Math.min(999, Math.round(monthlyGoalProgress.percent))}%
-                  </span>
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-                      <Target className="w-3.5 h-3.5 text-[#27bea5]" /> Meta del Mes
+          {/* PERSISTENT ADAPTIVE GOAL REMINDER WIDGET */}
+          {goalSidebarData && (goalSidebarData.month.target > 0 || goalSidebarData.quarter.target > 0 || goalSidebarData.year.target > 0) && (() => {
+            const sym = currentProfile.defaultCurrency === 'EUR' ? '€' : '$';
+            const mode = goalSidebarData.displayMode;
+            const activeMetric =
+              mode === 'ANNUAL'
+                ? { label: `Meta ${new Date().getFullYear()}`, ...goalSidebarData.year }
+                : mode === 'QUARTERLY'
+                ? { label: `Meta ${goalSidebarData.quarterLabel}`, ...goalSidebarData.quarter }
+                : { label: 'Meta del Mes', ...goalSidebarData.month };
+
+            return (
+              <button
+                type="button"
+                onClick={onOpenGoalSimulator || (() => onNavigate(AppView.GOALS))}
+                title="Haz clic para ver o editar tu meta"
+                className={`w-full text-left rounded-2xl border border-[#27bea5]/25 bg-gradient-to-br from-[#1c2938] to-slate-800 text-white transition-all hover:shadow-md hover:-translate-y-0.5 group/goal ${
+                  isCollapsed ? 'p-2.5 flex flex-col items-center justify-center gap-1' : 'p-3.5 space-y-2'
+                }`}
+              >
+                {isCollapsed ? (
+                  <>
+                    <Target className="w-4 h-4 text-[#27bea5]" />
+                    <span className="text-[10px] font-black text-[#27bea5]">
+                      {Math.min(999, Math.round(activeMetric.percent))}%
                     </span>
-                    <span className="text-xs font-black text-[#27bea5]">
-                      {Math.round(monthlyGoalProgress.percent)}%
-                    </span>
-                  </div>
-                  <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-[#27bea5] rounded-full transition-all duration-500"
-                      style={{ width: `${Math.min(100, monthlyGoalProgress.percent)}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] text-slate-300">
-                    <span className="font-bold text-white">
-                      {currentProfile.defaultCurrency === 'EUR' ? '€' : '$'}{Math.round(monthlyGoalProgress.current).toLocaleString()}
-                    </span>
-                    <span>
-                      de {currentProfile.defaultCurrency === 'EUR' ? '€' : '$'}{Math.round(monthlyGoalProgress.target).toLocaleString()}
-                    </span>
-                  </div>
-                </>
-              )}
-            </button>
-          )}
+                  </>
+                ) : mode === 'MIXED' ? (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                        <Target className="w-3.5 h-3.5 text-[#27bea5]" /> Metas Mixtas
+                      </span>
+                      <Edit2 className="w-3 h-3 text-slate-400 group-hover/goal:text-[#27bea5] transition-colors" />
+                    </div>
+                    <div className="space-y-1.5">
+                      {[
+                        { tag: 'Mes', pct: goalSidebarData.month.percent, color: '#27bea5' },
+                        { tag: goalSidebarData.quarterLabel, pct: goalSidebarData.quarter.percent, color: '#3b82f6' },
+                        { tag: 'Año', pct: goalSidebarData.year.percent, color: '#f59e0b' },
+                      ].map((row) => (
+                        <div key={row.tag} className="space-y-0.5">
+                          <div className="flex justify-between text-[10px] font-bold">
+                            <span className="text-slate-300">{row.tag}</span>
+                            <span className="text-white">{Math.round(row.pct)}%</span>
+                          </div>
+                          <div className="w-full h-1 bg-white/10 rounded-full overflow-hidden">
+                            <div className="h-full rounded-full" style={{ width: `${Math.min(100, row.pct)}%`, backgroundColor: row.color }} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                        <Target className="w-3.5 h-3.5 text-[#27bea5]" /> {activeMetric.label}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <span className="text-xs font-black text-[#27bea5]">
+                          {Math.round(activeMetric.percent)}%
+                        </span>
+                        <Edit2 className="w-3 h-3 text-slate-400 group-hover/goal:text-[#27bea5] transition-colors" />
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[#27bea5] rounded-full transition-all duration-500"
+                        style={{ width: `${Math.min(100, activeMetric.percent)}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-300">
+                      <span className="font-bold text-white">
+                        {sym}{Math.round(activeMetric.current).toLocaleString()}
+                      </span>
+                      <span>
+                        de {sym}{Math.round(activeMetric.target).toLocaleString()}
+                      </span>
+                    </div>
+                  </>
+                )}
+              </button>
+            );
+          })()}
 
           <div className={`w-full flex items-center ${isCollapsed ? 'justify-center' : 'justify-start'} gap-3 p-2 rounded-xl border border-slate-100 bg-slate-50/50`}>
             <div className="w-9 h-9 rounded-full bg-white text-slate-500 flex items-center justify-center flex-shrink-0 shadow-sm">

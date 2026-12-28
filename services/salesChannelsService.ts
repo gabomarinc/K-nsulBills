@@ -421,3 +421,219 @@ export const computeSalesChannelAnalytics = (
     topPartner,
   };
 };
+
+// ============================================================================
+// GOALS & HISTORICAL TICKET PROJECTIONS
+// ============================================================================
+
+export interface BusinessLineGoalProjection {
+  id: string;
+  name: string;
+  color: string;
+  historicalCount: number;
+  avgTicket: number;
+  ticketSource: 'HISTORY' | 'CATALOG' | 'NONE';
+  periodRevenue: number;
+  periodGoal: number;
+  remainingAmount: number;
+  progressPercent: number;
+  salesNeededForGoal: number;
+  salesNeededRemaining: number;
+}
+
+export interface GoalProjectionSummary {
+  quarterLabel: string;
+  monthRevenue: number;
+  quarterRevenue: number;
+  yearRevenue: number;
+  monthProjected: number;
+  quarterProjected: number;
+  yearProjected: number;
+  monthProgress: number;
+  quarterProgress: number;
+  yearProgress: number;
+  remainingDaysInMonth: number;
+  globalAvgTicket: number;
+  globalTicketSource: 'HISTORY' | 'CATALOG' | 'NONE';
+  globalHistoricalCount: number;
+  globalSalesNeededMonth: number;
+  globalSalesNeededQuarter: number;
+  globalSalesNeededYear: number;
+  lineProjections: BusinessLineGoalProjection[];
+}
+
+export const computeGoalProjections = (
+  invoices: Invoice[],
+  businessLines: BusinessLine[],
+  partners: Partner[],
+  catalogItems: CatalogItem[],
+  targets: { monthlyTarget: number; quarterlyTarget: number; annualTarget: number },
+  activePeriod: 'MONTHLY' | 'QUARTERLY' | 'ANNUAL' | 'MIXED' = 'MONTHLY'
+): GoalProjectionSummary => {
+  const now = new Date();
+  const currentMonth = now.getMonth();
+  const currentYear = now.getFullYear();
+  const currentQuarter = Math.floor(currentMonth / 3);
+  const quarterLabel = `Q${currentQuarter + 1}`;
+
+  const validInvoices = invoices.filter(
+    (inv) =>
+      inv.type === 'Invoice' &&
+      inv.status !== 'Borrador' &&
+      inv.status !== 'Rechazada' &&
+      inv.status !== 'Incobrable'
+  );
+
+  // Global historical average ticket (across all valid invoices)
+  const totalHistRevenue = validInvoices.reduce((s, inv) => s + (Number(inv.total) || 0), 0);
+  const catalogAvg =
+    catalogItems.length > 0
+      ? catalogItems.reduce((s, c) => s + (Number(c.price) || 0), 0) / catalogItems.length
+      : 0;
+
+  let globalAvgTicket = 0;
+  let globalTicketSource: 'HISTORY' | 'CATALOG' | 'NONE' = 'NONE';
+  if (validInvoices.length > 0 && totalHistRevenue > 0) {
+    globalAvgTicket = totalHistRevenue / validInvoices.length;
+    globalTicketSource = 'HISTORY';
+  } else if (catalogAvg > 0) {
+    globalAvgTicket = catalogAvg;
+    globalTicketSource = 'CATALOG';
+  }
+
+  let monthRevenue = 0;
+  let quarterRevenue = 0;
+  let yearRevenue = 0;
+
+  // Per-line accumulators
+  const lineHistory = new Map<string, { sum: number; count: number }>();
+  const linePeriodRev = new Map<string, number>();
+
+  validInvoices.forEach((inv) => {
+    const amt = Number(inv.total) || 0;
+    const lineId = resolveInvoiceBusinessLineId(inv, catalogItems, partners);
+
+    if (lineId) {
+      const hist = lineHistory.get(lineId) || { sum: 0, count: 0 };
+      hist.sum += amt;
+      hist.count += 1;
+      lineHistory.set(lineId, hist);
+    }
+
+    const d = getInvoiceGoalDate(inv);
+    if (!d || d.getFullYear() !== currentYear) return;
+
+    yearRevenue += amt;
+    const inQuarter = Math.floor(d.getMonth() / 3) === currentQuarter;
+    const inMonth = d.getMonth() === currentMonth;
+    if (inQuarter) quarterRevenue += amt;
+    if (inMonth) monthRevenue += amt;
+
+    if (lineId) {
+      const countsInSelectedPeriod =
+        activePeriod === 'ANNUAL'
+          ? true
+          : activePeriod === 'QUARTERLY'
+          ? inQuarter
+          : inMonth;
+      if (countsInSelectedPeriod) {
+        linePeriodRev.set(lineId, (linePeriodRev.get(lineId) || 0) + amt);
+      }
+    }
+  });
+
+  // Run-rate projections
+  const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+  const dayOfMonth = Math.max(1, now.getDate());
+  const remainingDaysInMonth = Math.max(1, daysInMonth - dayOfMonth + 1);
+  const monthProjected = Math.round((monthRevenue / dayOfMonth) * daysInMonth);
+
+  const quarterStart = new Date(currentYear, currentQuarter * 3, 1);
+  const quarterEnd = new Date(currentYear, currentQuarter * 3 + 3, 0);
+  const daysInQuarter = Math.max(1, Math.round((quarterEnd.getTime() - quarterStart.getTime()) / 86400000) + 1);
+  const dayOfQuarter = Math.max(1, Math.round((now.getTime() - quarterStart.getTime()) / 86400000) + 1);
+  const quarterProjected = Math.round((quarterRevenue / dayOfQuarter) * daysInQuarter);
+
+  const yearStart = new Date(currentYear, 0, 1);
+  const dayOfYear = Math.max(1, Math.round((now.getTime() - yearStart.getTime()) / 86400000) + 1);
+  const yearProjected = Math.round((yearRevenue / dayOfYear) * 365);
+
+  const monthProgress = targets.monthlyTarget > 0 ? (monthRevenue / targets.monthlyTarget) * 100 : 0;
+  const quarterProgress = targets.quarterlyTarget > 0 ? (quarterRevenue / targets.quarterlyTarget) * 100 : 0;
+  const yearProgress = targets.annualTarget > 0 ? (yearRevenue / targets.annualTarget) * 100 : 0;
+
+  const globalSalesNeededMonth =
+    globalAvgTicket > 0 ? Math.ceil(Math.max(0, targets.monthlyTarget - monthRevenue) / globalAvgTicket) : 0;
+  const globalSalesNeededQuarter =
+    globalAvgTicket > 0 ? Math.ceil(Math.max(0, targets.quarterlyTarget - quarterRevenue) / globalAvgTicket) : 0;
+  const globalSalesNeededYear =
+    globalAvgTicket > 0 ? Math.ceil(Math.max(0, targets.annualTarget - yearRevenue) / globalAvgTicket) : 0;
+
+  // Per Business Line projections
+  const periodMultiplier = activePeriod === 'ANNUAL' ? 12 : activePeriod === 'QUARTERLY' ? 3 : 1;
+
+  const lineProjections: BusinessLineGoalProjection[] = businessLines.map((line) => {
+    const hist = lineHistory.get(line.id) || { sum: 0, count: 0 };
+    const lineCatItems = catalogItems.filter((c) => c.businessLineId === line.id && c.price > 0);
+    const lineCatAvg =
+      lineCatItems.length > 0
+        ? lineCatItems.reduce((s, c) => s + c.price, 0) / lineCatItems.length
+        : 0;
+
+    let avgTicket = 0;
+    let ticketSource: 'HISTORY' | 'CATALOG' | 'NONE' = 'NONE';
+    if (hist.count > 0 && hist.sum > 0) {
+      avgTicket = hist.sum / hist.count;
+      ticketSource = 'HISTORY';
+    } else if (lineCatAvg > 0) {
+      avgTicket = lineCatAvg;
+      ticketSource = 'CATALOG';
+    } else if (globalAvgTicket > 0) {
+      avgTicket = globalAvgTicket;
+      ticketSource = globalTicketSource;
+    }
+
+    const periodGoal = Math.round((line.monthlyGoal || 0) * periodMultiplier);
+    const periodRevenue = linePeriodRev.get(line.id) || 0;
+    const remainingAmount = Math.max(0, periodGoal - periodRevenue);
+    const progressPercent = periodGoal > 0 ? Math.min(100, (periodRevenue / periodGoal) * 100) : 0;
+    const salesNeededForGoal = avgTicket > 0 && periodGoal > 0 ? Math.ceil(periodGoal / avgTicket) : 0;
+    const salesNeededRemaining = avgTicket > 0 && remainingAmount > 0 ? Math.ceil(remainingAmount / avgTicket) : 0;
+
+    return {
+      id: line.id,
+      name: line.name,
+      color: line.color || '#27bea5',
+      historicalCount: hist.count,
+      avgTicket: Math.round(avgTicket),
+      ticketSource,
+      periodRevenue,
+      periodGoal,
+      remainingAmount,
+      progressPercent,
+      salesNeededForGoal,
+      salesNeededRemaining,
+    };
+  });
+
+  return {
+    quarterLabel,
+    monthRevenue,
+    quarterRevenue,
+    yearRevenue,
+    monthProjected,
+    quarterProjected,
+    yearProjected,
+    monthProgress,
+    quarterProgress,
+    yearProgress,
+    remainingDaysInMonth,
+    globalAvgTicket: Math.round(globalAvgTicket),
+    globalTicketSource,
+    globalHistoricalCount: validInvoices.length,
+    globalSalesNeededMonth,
+    globalSalesNeededQuarter,
+    globalSalesNeededYear,
+    lineProjections,
+  };
+};

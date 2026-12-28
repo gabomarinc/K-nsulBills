@@ -9,6 +9,7 @@ export enum AppView {
   SETTINGS = 'SETTINGS',
   INVOICE_DETAIL = 'INVOICE_DETAIL', // New View
   REPORTS = 'REPORTS', // New Reports View
+  GOALS = 'GOALS', // Dedicated Goals & Projections View
   CATALOG = 'CATALOG', // New Catalog View
   EXPENSES = 'EXPENSES', // New Expenses View
   EXPENSE_WIZARD = 'EXPENSE_WIZARD', // New Expense Creation Flow
@@ -59,9 +60,11 @@ export interface DbProvider {
 }
 
 export type GoalPeriodMode = 'MONTHLY' | 'QUARTERLY' | 'ANNUAL' | 'MIXED';
+export type GoalSidebarDisplay = 'AUTO' | 'MONTHLY' | 'QUARTERLY' | 'ANNUAL' | 'MIXED';
 
 export interface BusinessGoalConfig {
   periodMode: GoalPeriodMode;
+  sidebarDisplayPeriod?: GoalSidebarDisplay;
   monthlyTarget: number;
   quarterlyTarget: number;
   annualTarget: number;

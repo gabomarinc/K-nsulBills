@@ -17,6 +17,7 @@ import {
   BusinessGoalConfig,
   BusinessLine,
   GoalPeriodMode,
+  GoalSidebarDisplay,
   Invoice,
   UserProfile,
 } from '../types';
@@ -60,6 +61,9 @@ const GoalSimulatorPanel: React.FC<GoalSimulatorPanelProps> = ({
   );
   const [focusNote, setFocusNote] = useState<string>(
     currentUser.goalConfig?.focusNote || ''
+  );
+  const [sidebarDisplayPeriod, setSidebarDisplayPeriod] = useState<GoalSidebarDisplay>(
+    currentUser.goalConfig?.sidebarDisplayPeriod || 'AUTO'
   );
 
   // Local editable map of business line monthly goals
@@ -220,6 +224,7 @@ const GoalSimulatorPanel: React.FC<GoalSimulatorPanelProps> = ({
     try {
       const goalConfig: BusinessGoalConfig = {
         periodMode,
+        sidebarDisplayPeriod,
         monthlyTarget: Math.round(monthlyTarget),
         quarterlyTarget: Math.round(quarterlyTarget),
         annualTarget: Math.round(annualTarget),
@@ -413,18 +418,36 @@ const GoalSimulatorPanel: React.FC<GoalSimulatorPanelProps> = ({
             </div>
           )}
 
-          {/* FOCUS / MOTIVATION NOTE */}
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider ml-1 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-[#27bea5]" /> Enfoque de esta Meta (Opcional)
-            </label>
-            <input
-              type="text"
-              value={focusNote}
-              onChange={(e) => { setFocusNote(e.target.value); setSavedOk(false); }}
-              placeholder="Ej: Escalar clientes recurrentes y duplicar ventas con partners..."
-              className="w-full px-4 py-3 rounded-2xl bg-white/5 border border-white/10 focus:bg-white/10 focus:border-[#27bea5] outline-none text-sm text-white placeholder:text-slate-500"
-            />
+          {/* FOCUS / MOTIVATION NOTE + SIDEBAR PIN DISPLAY */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-7 space-y-1.5">
+              <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider ml-1 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#27bea5]" /> Enfoque de esta Meta (Opcional)
+              </label>
+              <input
+                type="text"
+                value={focusNote}
+                onChange={(e) => { setFocusNote(e.target.value); setSavedOk(false); }}
+                placeholder="Ej: Escalar clientes recurrentes y duplicar ventas con partners..."
+                className="w-full px-4 py-3 rounded-2xl bg-white/5 border border-white/10 focus:bg-white/10 focus:border-[#27bea5] outline-none text-sm text-white placeholder:text-slate-500"
+              />
+            </div>
+            <div className="sm:col-span-5 space-y-1.5">
+              <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider ml-1">
+                Meta fija en el Menú
+              </label>
+              <select
+                value={sidebarDisplayPeriod}
+                onChange={(e) => { setSidebarDisplayPeriod(e.target.value as GoalSidebarDisplay); setSavedOk(false); }}
+                className="w-full px-3.5 py-3 rounded-2xl bg-white/5 border border-white/10 focus:bg-[#1c2938] focus:border-[#27bea5] outline-none text-xs font-bold text-white"
+              >
+                <option value="AUTO" className="bg-[#1c2938]">Automático (según modalidad)</option>
+                <option value="MONTHLY" className="bg-[#1c2938]">Mostrar Meta Mensual</option>
+                <option value="QUARTERLY" className="bg-[#1c2938]">Mostrar Meta Trimestral</option>
+                <option value="ANNUAL" className="bg-[#1c2938]">Mostrar Meta Anual</option>
+                <option value="MIXED" className="bg-[#1c2938]">Mostrar Mixto (Mes · Trim · Año)</option>
+              </select>
+            </div>
           </div>
 
           {/* BUSINESS LINES GOAL DISTRIBUTION (WHEN ENABLED & LINES EXIST) */}
